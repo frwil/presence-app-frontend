@@ -5,7 +5,8 @@ import authReducer from './slices/authSlice';
 import presenceReducer from './slices/presenceSlice';
 import siteReducer from './slices/siteSlice';
 import notificationReducer from './slices/notificationSlice';
-import tourneeReducer from './slices/tourneeSlice'; // Ajout
+import tourneeReducer from './slices/tourneeSlice'; 
+import { injectStore } from '../services/api';
 
 export const store = configureStore({
   reducer: {
@@ -20,6 +21,9 @@ export const store = configureStore({
       serializableCheck: false,
     }),
 });
+
+injectStore(store);
+
 
 export type RootState = ReturnType<typeof store.getState>;
 export type AppDispatch = typeof store.dispatch;

@@ -77,6 +77,27 @@ export interface CreateTourneeData {
   }[];
 }
 
+export interface PresenceData {
+  site: string;
+  tournee: string;
+  agent?: string | null;
+  controleur: string;
+  dateValidation: string;
+  geolocalisation: {
+    latitude: number;
+    longitude: number;
+    accuracy?: number;
+  };
+  signatureControleur: string;
+  photos?: string[];
+  statut: string;
+}
+
+export interface ValidationResult {
+  presence: any;
+  tournee: Tournee;
+}
+
 /**
  * Extrait et normalise les données de tournée depuis la réponse API
  */
@@ -107,7 +128,7 @@ const extractTournees = (response: any): Tournee[] => {
     updatedAt: item.updatedAt,
   });
 
-  // Format collection (hydra)
+  // Format collection (member)
   if (response && response["member"] && Array.isArray(response["member"])) {
     return response["member"].map(transformItem);
   }
@@ -200,7 +221,7 @@ export const tourneeService = {
         sites: tournee.sites
       });
       
-      // ✅ Enrichir les données si nécessaire
+      // Enrichir les données si nécessaire
       if (tournee.ordreVisite && tournee.ordreVisite.length > 0) {
         // Si on a des sites, on enrichit avec leurs données
         if (tournee.sites && tournee.sites.length > 0) {
@@ -336,20 +357,38 @@ export const tourneeService = {
   },
 
   /**
-   * Valide un site dans une tournée
+   * Valide un site dans une tournée et crée une présence
    */
   async validateSite(tourneeId: number, siteId: number, data: {
     signature: string;
     photo?: string;
-    geolocalisation: { latitude: number; longitude: number };
-  }): Promise<any> {
+    geolocalisation: { latitude: number; longitude: number; accuracy?: number };
+    timestamp?: string;
+  }): Promise<ValidationResult> {
     try {
       console.log(`📝 Validation site ${siteId} pour tournée ${tourneeId}`);
       
-      // 1. Récupérer la tournée pour avoir l'ordreVisite actuel
+      // 1. Récupérer la tournée pour avoir l'ordreVisite actuel et le contrôleur
       const tournee = await this.getTourneeById(tourneeId);
       
-      // 2. Mettre à jour l'ordreVisite pour marquer le site comme visité
+      // 2. Créer une présence dans la base de données
+      const presenceData: PresenceData = {
+        site: `/api/sites/${siteId}`,
+        tournee: `/api/tournees/${tourneeId}`,
+        agent: tournee.controleur?.id ? `/api/users/${tournee.controleur.id}` : null,
+        controleur: `/api/users/${tournee.controleur.id}`,
+        dateValidation: data.timestamp || new Date().toISOString(),
+        geolocalisation: data.geolocalisation,
+        signatureControleur: data.signature,
+        photos: data.photo ? [data.photo] : [],
+        statut: 'validee',
+      };
+      
+      // Appel API pour créer la présence
+      const presenceResponse = await api.post('/presences', presenceData);
+      console.log('✅ Présence créée:', presenceResponse.data);
+      
+      // 3. Mettre à jour l'ordreVisite pour marquer le site comme visité
       const ordreVisite = tournee.ordreVisite?.map(item => {
         if (item.siteId === siteId) {
           return {
@@ -364,13 +403,13 @@ export const tourneeService = {
         return item;
       }) || [];
       
-      // 3. Mettre à jour la tournée avec le nouvel ordreVisite
+      // 4. Mettre à jour la tournée avec le nouvel ordreVisite
       const updatedTournee = await this.updateOrdreVisite(tourneeId, ordreVisite);
       
-      // 4. Optionnel: Créer une entrée de présence (si votre API le gère)
-      // Ici vous pouvez appeler un endpoint spécifique pour enregistrer la présence
-      
-      return updatedTournee;
+      return {
+        presence: presenceResponse.data,
+        tournee: updatedTournee
+      };
     } catch (error) {
       console.error(`❌ Erreur validation site:`, error);
       throw error;

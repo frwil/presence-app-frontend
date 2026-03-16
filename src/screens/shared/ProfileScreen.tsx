@@ -1,5 +1,5 @@
 // mobile/src/screens/shared/ProfileScreen.tsx
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import { View, StyleSheet, ScrollView, Alert, Switch } from "react-native";
 import {
   Text,
@@ -15,20 +15,100 @@ import {
 import MaterialCommunityIcons from "react-native-vector-icons/MaterialCommunityIcons";
 import * as LocalAuthentication from "expo-local-authentication";
 import { useAuth } from "../../hooks/useAuth";
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { superviseurService } from "../../services/superviseurService";
+import { agentService } from "../../services/agentService";
+
+interface UserStats {
+  total: number;
+  validees: number;
+  enAttente: number;
+  rejetees: number;
+  fiabilite: number;
+}
 
 export const ProfileScreen = ({ navigation }: any) => {
   const { user, logout, isBiometricEnabled, toggleBiometric } = useAuth();
   const [loading, setLoading] = useState(false);
+  const [statsLoading, setStatsLoading] = useState(true);
   const [biometricAvailable, setBiometricAvailable] = useState(false);
+  const [serverUrl, setServerUrl] = useState<string | null>(null);
+  const [stats, setStats] = useState<UserStats>({
+    total: 0,
+    validees: 0,
+    enAttente: 0,
+    rejetees: 0,
+    fiabilite: 0,
+  });
 
-  React.useEffect(() => {
+  useEffect(() => {
     checkBiometricAvailability();
+    loadServerUrl();
+    loadUserStats();
   }, []);
 
   const checkBiometricAvailability = async () => {
     const compatible = await LocalAuthentication.hasHardwareAsync();
     const enrolled = await LocalAuthentication.isEnrolledAsync();
     setBiometricAvailable(compatible && enrolled);
+  };
+
+  const loadServerUrl = async () => {
+    const url = await AsyncStorage.getItem('serverUrl');
+    setServerUrl(url);
+  };
+
+  const loadUserStats = async () => {
+    setStatsLoading(true);
+    try {
+      // Récupérer les statistiques selon le rôle
+      if (user?.roles?.includes('ROLE_SUPERVISEUR')) {
+        const dashboardStats = await superviseurService.getDashboardStats();
+        setStats({
+          total: dashboardStats.totalPresences || 0,
+          validees: dashboardStats.validees || 0,
+          enAttente: dashboardStats.enAttente || 0,
+          rejetees: dashboardStats.anomalies || 0,
+          fiabilite: dashboardStats.tauxValidation || 0,
+        });
+      } 
+      else if (user?.roles?.includes('ROLE_AGENT') || user?.roles?.includes('ROLE_CONTROLEUR')) {
+        const agentStats = await agentService.getMyStats();
+        const total = agentStats.total || 0;
+        const validees = agentStats.validees || 0;
+        const fiabilite = total > 0 ? Math.round((validees / total) * 100) : 0;
+        
+        setStats({
+          total: total,
+          validees: validees,
+          enAttente: agentStats.enAttente || 0,
+          rejetees: agentStats.rejetees || 0,
+          fiabilite: fiabilite,
+        });
+      } 
+      else {
+        // Valeurs par défaut pour les autres rôles (superadmin, etc.)
+        setStats({
+          total: 0,
+          validees: 0,
+          enAttente: 0,
+          rejetees: 0,
+          fiabilite: 0,
+        });
+      }
+    } catch (error) {
+      console.error('❌ Erreur chargement statistiques:', error);
+      // En cas d'erreur, garder les valeurs à 0
+      setStats({
+        total: 0,
+        validees: 0,
+        enAttente: 0,
+        rejetees: 0,
+        fiabilite: 0,
+      });
+    } finally {
+      setStatsLoading(false);
+    }
   };
 
   const handleLogout = () => {
@@ -56,7 +136,14 @@ export const ProfileScreen = ({ navigation }: any) => {
     }
     toggleBiometric(value);
   };
-  console.log(user);
+
+  const handleApiConfig = () => {
+    navigation.navigate('ApiConfig');
+  };
+
+  const getInitials = () => {
+    return `${user?.prenom?.[0] || ''}${user?.nom?.[0] || ''}`.toUpperCase();
+  };
 
   return (
     <ScrollView style={styles.container}>
@@ -64,7 +151,7 @@ export const ProfileScreen = ({ navigation }: any) => {
       <View style={styles.header}>
         <Avatar.Text
           size={100}
-          label={`${user?.prenom?.[0] || ""}${user?.nom?.[0] || ""}`}
+          label={getInitials()}
           style={styles.avatar}
         />
         <Title style={styles.name}>
@@ -72,7 +159,9 @@ export const ProfileScreen = ({ navigation }: any) => {
         </Title>
         <Paragraph style={styles.email}>{user?.email}</Paragraph>
         <View style={styles.roleBadge}>
-          <Text style={styles.roleText}>{user?.roles?.join(" • ")}</Text>
+          <Text style={styles.roleText}>
+            {user?.roles?.map((role : any) => role.replace('ROLE_', '')).join(" • ")}
+          </Text>
         </View>
       </View>
 
@@ -89,8 +178,8 @@ export const ProfileScreen = ({ navigation }: any) => {
           <List.Item
             title="Membre depuis"
             description={
-              user?.created_at
-                ? new Date(user.created_at).toLocaleDateString()
+              user?.createdAt
+                ? new Date(user.createdAt).toLocaleDateString('fr-FR')
                 : "N/A"
             }
             left={(props) => <List.Icon {...props} icon="calendar" />}
@@ -100,7 +189,7 @@ export const ProfileScreen = ({ navigation }: any) => {
             title="Dernière connexion"
             description={
               user?.lastLogin
-                ? new Date(user.lastLogin).toLocaleDateString()
+                ? new Date(user.lastLogin).toLocaleDateString('fr-FR')
                 : "Aujourd'hui"
             }
             left={(props) => <List.Icon {...props} icon="clock" />}
@@ -113,21 +202,34 @@ export const ProfileScreen = ({ navigation }: any) => {
         <Card.Title title="Paramètres" />
         <Card.Content>
           {biometricAvailable && (
-            <List.Item
-              title="Connexion biométrique"
-              description="Utiliser votre empreinte ou FaceID"
-              left={(props) => <List.Icon {...props} icon="fingerprint" />}
-              right={() => (
-                <Switch
-                  value={isBiometricEnabled}
-                  onValueChange={handleToggleBiometric}
-                  trackColor={{ false: "#767577", true: "#2c3e50" }}
-                  thumbColor={isBiometricEnabled ? "#f4f3f4" : "#f4f3f4"}
-                />
-              )}
-            />
+            <>
+              <List.Item
+                title="Connexion biométrique"
+                description="Utiliser votre empreinte ou FaceID"
+                left={(props) => <List.Icon {...props} icon="fingerprint" />}
+                right={() => (
+                  <Switch
+                    value={isBiometricEnabled}
+                    onValueChange={handleToggleBiometric}
+                    trackColor={{ false: "#767577", true: "#2c3e50" }}
+                    thumbColor={isBiometricEnabled ? "#f4f3f4" : "#f4f3f4"}
+                  />
+                )}
+              />
+              <Divider />
+            </>
           )}
+          
+          {/* Configuration API */}
+          <List.Item
+            title="Configuration du serveur"
+            description={serverUrl || "Non configuré"}
+            left={(props) => <List.Icon {...props} icon="server-network" />}
+            right={(props) => <List.Icon {...props} icon="chevron-right" />}
+            onPress={handleApiConfig}
+          />
           <Divider />
+          
           <List.Item
             title="Notifications"
             description="Recevoir des alertes"
@@ -162,27 +264,31 @@ export const ProfileScreen = ({ navigation }: any) => {
       <Card style={styles.card}>
         <Card.Title title="Statistiques" />
         <Card.Content>
-          <View style={styles.statsRow}>
-            <View style={styles.statItem}>
-              <MaterialCommunityIcons
-                name="calendar-check"
-                size={30}
-                color="#27ae60"
-              />
-              <Text style={styles.statNumber}>156</Text>
-              <Text style={styles.statLabel}>Présences</Text>
+          {statsLoading ? (
+            <ActivityIndicator size="large" color="#2c3e50" style={styles.statsLoader} />
+          ) : (
+            <View style={styles.statsRow}>
+              <View style={styles.statItem}>
+                <MaterialCommunityIcons
+                  name="calendar-check"
+                  size={30}
+                  color="#27ae60"
+                />
+                <Text style={styles.statNumber}>{stats.validees}</Text>
+                <Text style={styles.statLabel}>Validées</Text>
+              </View>
+              <View style={styles.statItem}>
+                <MaterialCommunityIcons name="clock" size={30} color="#f39c12" />
+                <Text style={styles.statNumber}>{stats.enAttente}</Text>
+                <Text style={styles.statLabel}>En attente</Text>
+              </View>
+              <View style={styles.statItem}>
+                <MaterialCommunityIcons name="star" size={30} color="#f1c40f" />
+                <Text style={styles.statNumber}>{stats.fiabilite}%</Text>
+                <Text style={styles.statLabel}>Fiabilité</Text>
+              </View>
             </View>
-            <View style={styles.statItem}>
-              <MaterialCommunityIcons name="clock" size={30} color="#f39c12" />
-              <Text style={styles.statNumber}>12</Text>
-              <Text style={styles.statLabel}>En attente</Text>
-            </View>
-            <View style={styles.statItem}>
-              <MaterialCommunityIcons name="star" size={30} color="#f1c40f" />
-              <Text style={styles.statNumber}>98%</Text>
-              <Text style={styles.statLabel}>Fiabilité</Text>
-            </View>
-          </View>
+          )}
         </Card.Content>
       </Card>
 
@@ -276,6 +382,9 @@ const styles = StyleSheet.create({
     fontSize: 12,
     color: "#666",
     marginTop: 2,
+  },
+  statsLoader: {
+    padding: 20,
   },
   actions: {
     padding: 16,

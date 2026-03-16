@@ -1,5 +1,5 @@
 // mobile/src/screens/controleur/MapScreen.tsx
-import React, { useState, useEffect, useRef } from "react";
+import React, { useState, useEffect } from "react";
 import {
   View,
   StyleSheet,
@@ -10,7 +10,6 @@ import {
   Linking,
   ScrollView,
 } from "react-native";
-import MapView, { Marker, Callout, Region, PROVIDER_GOOGLE } from "react-native-maps";
 import {
   Text,
   FAB,
@@ -25,7 +24,9 @@ import { CameraView, useCameraPermissions } from 'expo-camera';
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
 import { useFocusEffect } from "@react-navigation/native";
 import * as Haptics from 'expo-haptics';
-import * as Location from 'expo-location';
+
+// ✅ Import correct du composant (CustomMapView, pas MapView)
+import { CustomMapView } from '@chauffleet/expo-custom-map';
 
 interface MapSite {
   id: number;
@@ -42,96 +43,81 @@ interface MapSite {
 }
 
 export const MapScreen = ({ navigation, route }: any) => {
-  const tourneeIdFromRoute = route?.params?.tourneeId;
-  
   const [sites, setSites] = useState<MapSite[]>([]);
   const [selectedSite, setSelectedSite] = useState<MapSite | null>(null);
   const [loading, setLoading] = useState(true);
   const [showQRScanner, setShowQRScanner] = useState(false);
   const [scanning, setScanning] = useState(false);
   const [mapReady, setMapReady] = useState(false);
-  const [region, setRegion] = useState<Region>({
-    latitude: 48.8566,
+  const [mapError, setMapError] = useState<string | null>(null);
+  const [region, setRegion] = useState({
     longitude: 2.3522,
-    latitudeDelta: 0.0922,
-    longitudeDelta: 0.0421,
+    latitude: 48.8566,
+    zoom: 12,
   });
 
-  const mapRef = useRef<MapView>(null);
   const { location, getCurrentLocation, calculateDistance } = useLocation();
   const [cameraPermission, requestCameraPermission] = useCameraPermissions();
+  
 
   useEffect(() => {
-    loadSites();
+    // Sites de test avec des coordonnées valides à Paris
+    setSites([
+      {
+        id: 1,
+        nom: "Tour Eiffel",
+        adresse: "Champ de Mars, Paris",
+        latitude: 48.8584,
+        longitude: 2.2945,
+        visite: false,
+        type: "test",
+      },
+      {
+        id: 2,
+        nom: "Louvre",
+        adresse: "Rue de Rivoli, Paris",
+        latitude: 48.8606,
+        longitude: 2.3376,
+        visite: false,
+        type: "test",
+      },
+      {
+        id: 3,
+        nom: "Notre-Dame",
+        adresse: "Parvis Notre-Dame, Paris",
+        latitude: 48.8530,
+        longitude: 2.3499,
+        visite: false,
+        type: "test",
+      }
+    ]);
+    setLoading(false);
   }, []);
 
   useFocusEffect(
     React.useCallback(() => {
       getCurrentLocation();
-      loadSites();
-    }, [tourneeIdFromRoute])
+    }, [])
   );
-
-  const loadSites = async () => {
-    setLoading(true);
-    try {
-      // Données de test avec des sites parisiens
-      setSites([
-        {
-          id: 1,
-          nom: "Tour Eiffel",
-          adresse: "Champ de Mars, Paris",
-          latitude: 48.8584,
-          longitude: 2.2945,
-          visite: false,
-          type: "test",
-        },
-        {
-          id: 2,
-          nom: "Louvre",
-          adresse: "Rue de Rivoli, Paris",
-          latitude: 48.8606,
-          longitude: 2.3376,
-          visite: false,
-          type: "test",
-        },
-        {
-          id: 3,
-          nom: "Notre-Dame",
-          adresse: "Parvis Notre-Dame, Paris",
-          latitude: 48.8530,
-          longitude: 2.3499,
-          visite: false,
-          type: "test",
-        }
-      ]);
-    } catch (error) {
-      console.error("❌ Erreur chargement sites:", error);
-      Alert.alert('Erreur', 'Impossible de charger les sites');
-    } finally {
-      setLoading(false);
-    }
-  };
 
   // Mettre à jour la région quand la position change
   useEffect(() => {
     if (location) {
-      mapRef.current?.animateToRegion({
-        latitude: location.latitude,
+      setRegion({
         longitude: location.longitude,
-        latitudeDelta: 0.01,
-        longitudeDelta: 0.01,
+        latitude: location.latitude,
+        zoom: region.zoom,
       });
     }
   }, [location]);
 
   const handleSitePress = (site: MapSite) => {
     setSelectedSite(site);
-    mapRef.current?.animateToRegion({
-      latitude: site.latitude,
+    // Centrer sur le site sélectionné
+    setRegion({
       longitude: site.longitude,
-      latitudeDelta: 0.01,
-      longitudeDelta: 0.01,
+      latitude: site.latitude,
+      zoom: 15,
     });
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
   };
@@ -158,22 +144,10 @@ export const MapScreen = ({ navigation, route }: any) => {
       return;
     }
 
-    if (tourneeIdFromRoute) {
-      navigation.navigate("ValidateSite", {
-        tourneeId: tourneeIdFromRoute,
-        siteId: site.id,
-        siteNom: site.nom,
-        siteAdresse: site.adresse,
-        siteLatitude: site.latitude,
-        siteLongitude: site.longitude,
-        ordre: site.ordre,
-      });
-    } else {
-      navigation.navigate("ValidatePresence", {
-        siteId: site.id,
-        siteNom: site.nom,
-      });
-    }
+    navigation.navigate("ValidatePresence", {
+      siteId: site.id,
+      siteNom: site.nom,
+    });
   };
 
   const handleGetDirections = (site: MapSite) => {
@@ -184,7 +158,7 @@ export const MapScreen = ({ navigation, route }: any) => {
     
     const url = Platform.select({
       ios: `maps://?daddr=${site.latitude},${site.longitude}`,
-      android: `google.navigation:q=${site.latitude},${site.longitude}`,
+      android: `geo:0,0?q=${site.latitude},${site.longitude}(${encodeURIComponent(site.nom)})`,
     });
     
     if (url) {
@@ -196,49 +170,40 @@ export const MapScreen = ({ navigation, route }: any) => {
 
   const getMarkerColor = (site: MapSite) => {
     if (site.visite) return '#27ae60';
-    if (tourneeIdFromRoute) return '#f39c12';
     return '#3498db';
   };
 
   const centerOnUser = async () => {
     await getCurrentLocation();
     if (location) {
-      mapRef.current?.animateToRegion({
-        latitude: location.latitude,
+      setRegion({
         longitude: location.longitude,
-        latitudeDelta: 0.01,
-        longitudeDelta: 0.01,
+        latitude: location.latitude,
+        zoom: 15,
       });
     }
   };
 
-  const fitAllMarkers = () => {
-    if (sites.length === 0) return;
-    
-    mapRef.current?.fitToCoordinates(
-      sites.map(site => ({
-        latitude: site.latitude,
-        longitude: site.longitude,
-      })),
-      {
-        edgePadding: { top: 100, right: 50, bottom: 300, left: 50 },
-        animated: true,
-      }
-    );
-  };
-
-  const onMapReady = () => {
-    console.log('🗺️ Carte prête');
-    setMapReady(true);
-    setTimeout(() => {
-      fitAllMarkers();
-    }, 500);
-  };
-
-  const getNextSite = () => {
-    if (!tourneeIdFromRoute) return null;
-    return sites.filter(s => !s.visite)[0];
-  };
+  // Convertir nos sites en markers au format attendu par la lib (tuple [number, number])
+  const mapMarkers = sites.map(site => ({
+    coordinate: [site.longitude, site.latitude] as [number, number],
+    title: site.nom,
+    description: site.adresse,
+    onPress: () => handleSitePress(site),
+    children: (
+      <View style={[styles.marker, { backgroundColor: getMarkerColor(site) }]}>
+        {site.ordre ? (
+          <Text style={styles.markerOrderText}>{site.ordre}</Text>
+        ) : (
+          <MaterialCommunityIcons
+            name={site.visite ? "check-circle" : "map-marker"}
+            size={20}
+            color="white"
+          />
+        )}
+      </View>
+    ),
+  }));
 
   if (loading) {
     return (
@@ -283,82 +248,36 @@ export const MapScreen = ({ navigation, route }: any) => {
   }
 
   return (
-    <View style={styles.container}>
-      <MapView
-        ref={mapRef}
-        //provider={PROVIDER_GOOGLE} // ou retirez pour utiliser le provider par défaut
+    <View style={[styles.container, { flex: 1 }]}>
+      <CustomMapView
         style={styles.map}
-        initialRegion={{
-          latitude: location?.latitude || 48.8566,
-          longitude: location?.longitude || 2.3522,
-          latitudeDelta: 0.0922,
-          longitudeDelta: 0.0421,
+        center={[region.longitude, region.latitude]}
+        zoom={region.zoom}
+        tileUrlTemplate="https://tile.openstreetmap.de/{z}/{x}/{y}.png"
+        markers={mapMarkers}
+        // ✅ On laisse la librairie gérer son propre type, on ne type pas le paramètre
+        onRegionChange={(region) => {
+          console.log('Région changée:', region);
+          // Ici on ne peut pas accéder à region.center car le type de la lib ne le contient pas
+          // La librairie doit fournir les informations de région d'une autre manière
+          // Ou on peut simplement ne pas mettre à jour notre état local
         }}
-        onMapReady={onMapReady}
-        showsUserLocation
-        showsMyLocationButton
-        showsCompass
-        showsScale
-        loadingEnabled
-        loadingIndicatorColor="#2c3e50"
-        loadingBackgroundColor="#f5f5f5"
-      >
-        {sites.map((site) => (
-          <Marker
-            key={site.id}
-            coordinate={{
-              latitude: site.latitude,
-              longitude: site.longitude,
-            }}
-            onPress={() => handleSitePress(site)}
-            pinColor={getMarkerColor(site)}
-          >
-            <Callout tooltip>
-              <View style={styles.callout}>
-                <Text style={styles.calloutTitle}>{site.nom}</Text>
-                <Text style={styles.calloutAddress}>{site.adresse}</Text>
-                {site.heurePrevue && (
-                  <Text style={styles.calloutTime}>
-                    Prévu: {site.heurePrevue}
-                  </Text>
-                )}
-                <View style={styles.calloutActions}>
-                  <Button
-                    mode="contained"
-                    onPress={() => handleValidatePresence(site)}
-                    style={styles.calloutButton}
-                    compact
-                  >
-                    Valider
-                  </Button>
-                  <Button
-                    mode="outlined"
-                    onPress={() => handleGetDirections(site)}
-                    style={styles.calloutButton}
-                    compact
-                  >
-                    Itinéraire
-                  </Button>
-                </View>
-              </View>
-            </Callout>
-          </Marker>
-        ))}
-      </MapView>
+        onMapPress={(coordinate) => {
+          console.log('Carte pressée:', coordinate);
+          setSelectedSite(null);
+        }}
+        showUserLocation={true}
+        minZoom={1}
+        maxZoom={18}
+        
+      />
 
       {/* Contrôles de carte */}
       <View style={styles.controlsContainer}>
         <IconButton
-          icon="crosshairs-gps"
+          icon="crosshairs"
           mode="contained"
           onPress={centerOnUser}
-          style={styles.controlButton}
-          size={24}
-        />
-        <IconButton
-          icon="fit-to-screen"
-          mode="contained"
-          onPress={fitAllMarkers}
           style={styles.controlButton}
           size={24}
         />
@@ -470,7 +389,7 @@ export const MapScreen = ({ navigation, route }: any) => {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#f5f5f5',
+    width:'100%'
   },
   loadingContainer: {
     flex: 1,
@@ -478,43 +397,29 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   map: {
-    width: Dimensions.get("window").width,
-    height: Dimensions.get("window").height,
+    width: '100%',
+    height: '100%',
+    backgroundColor: '#e0e0e0',
+    flex: 1,
   },
-  callout: {
-    backgroundColor: 'white',
-    borderRadius: 8,
-    padding: 12,
-    minWidth: 200,
+  marker: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    justifyContent: "center",
+    alignItems: "center",
+    borderWidth: 2,
+    borderColor: "white",
     shadowColor: "#000",
     shadowOffset: { width: 0, height: 2 },
     shadowOpacity: 0.25,
     shadowRadius: 3.84,
     elevation: 5,
   },
-  calloutTitle: {
+  markerOrderText: {
+    color: 'white',
+    fontWeight: 'bold',
     fontSize: 16,
-    fontWeight: "bold",
-    color: '#2c3e50',
-    marginBottom: 4,
-  },
-  calloutAddress: {
-    fontSize: 12,
-    color: "#666",
-    marginBottom: 4,
-  },
-  calloutTime: {
-    fontSize: 11,
-    color: "#999",
-    marginBottom: 8,
-  },
-  calloutActions: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    gap: 8,
-  },
-  calloutButton: {
-    flex: 1,
   },
   controlsContainer: {
     position: 'absolute',

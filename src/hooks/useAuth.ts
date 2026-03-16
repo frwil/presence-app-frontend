@@ -1,12 +1,15 @@
+// mobile/src/hooks/useAuth.ts
 import { useSelector, useDispatch } from 'react-redux';
 import { useEffect, useState } from 'react';
 import * as SecureStore from 'expo-secure-store';
 import * as LocalAuthentication from 'expo-local-authentication';
 import { AppDispatch, RootState } from '../store';
-import { login, logout, loginWithBiometric, setBiometricEnabled } from '../store/slices/authSlice';
+import { login, logout, loginWithBiometric, setBiometricEnabled, updateUser as updateUserAction } from '../store/slices/authSlice';
+import { userService } from '../services/userService';
+import { User } from '../types/user';
 
 interface UseAuthReturn {
-  user: any | null;
+  user: User | null;
   isLoading: boolean;
   error: string | null;
   isBiometricEnabled: boolean;
@@ -15,6 +18,7 @@ interface UseAuthReturn {
   loginWithBiometric: () => Promise<any>;
   toggleBiometric: (enabled: boolean) => void;
   checkBiometricAvailability: () => Promise<boolean>;
+  updateUser: (userData: Partial<User>) => Promise<User | null>; // ✅ Nouvelle fonction
 }
 
 export const useAuth = (): UseAuthReturn => {
@@ -70,7 +74,6 @@ export const useAuth = (): UseAuthReturn => {
   const handleToggleBiometric = (enabled: boolean) => {
     dispatch(setBiometricEnabled(enabled));
     if (enabled) {
-      // Sauvegarder la préférence
       SecureStore.setItemAsync('biometricEnabled', 'true');
     } else {
       SecureStore.deleteItemAsync('biometricEnabled');
@@ -80,6 +83,20 @@ export const useAuth = (): UseAuthReturn => {
   const checkBiometricAvailability = async (): Promise<boolean> => {
     await checkBiometricSupport();
     return biometricAvailable;
+  };
+
+  // ✅ Nouvelle fonction pour mettre à jour le profil
+  const handleUpdateUser = async (userData: Partial<User>): Promise<User | null> => {
+    if (!user?.id) return null;
+    
+    try {
+      const updatedUser = await userService.update(user.id, userData);
+      dispatch(updateUserAction(updatedUser));
+      return updatedUser;
+    } catch (error) {
+      console.error('Erreur mise à jour utilisateur:', error);
+      throw error;
+    }
   };
 
   return {
@@ -92,5 +109,6 @@ export const useAuth = (): UseAuthReturn => {
     loginWithBiometric: handleBiometricLogin,
     toggleBiometric: handleToggleBiometric,
     checkBiometricAvailability,
+    updateUser: handleUpdateUser, 
   };
 };

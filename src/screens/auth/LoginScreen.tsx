@@ -6,8 +6,15 @@ import {
   KeyboardAvoidingView,
   Platform,
   ScrollView,
+  Alert,
 } from 'react-native';
-import { TextInput, Button, Text, ActivityIndicator } from 'react-native-paper';
+import {
+  TextInput,
+  Button,
+  Text,
+  ActivityIndicator,
+  HelperText,
+} from 'react-native-paper';
 import { useForm, Controller } from 'react-hook-form';
 import { yupResolver } from '@hookform/resolvers/yup';
 import * as yup from 'yup';
@@ -17,8 +24,8 @@ import { LinearGradient } from 'expo-linear-gradient';
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
 import { useDispatch } from 'react-redux';
 import { AppDispatch } from '../../store';
-import { login } from '../../store/slices/authSlice'; // ✅ Importer l'action de login
-import {Alert} from 'react-native';
+import { login } from '../../store/slices/authSlice';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 
 interface LoginFormData {
   email: string;
@@ -29,12 +36,29 @@ const schema = yup.object({
   email: yup.string().email('Email invalide').required('Email requis'),
   password: yup.string().min(6, 'Mot de passe trop court').required('Mot de passe requis'),
 });
+interface Props {
+  navigation: any;
+}
 
-export const LoginScreen = ({ navigation }: any) => {
+export const LoginScreen = ({ navigation }: Props) => {
   const [loading, setLoading] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
+  const [serverUrl, setServerUrl] = useState<string | null>(null);
   const { isBiometricAvailable, authenticate } = useBiometry();
-  const dispatch = useDispatch<AppDispatch>(); // ✅ Ajouter dispatch
+  const dispatch = useDispatch<AppDispatch>();
+
+  useEffect(() => {
+    loadServerUrl();
+  }, []);
+
+  const loadServerUrl = async () => {
+    const url = await AsyncStorage.getItem('serverUrl');
+    setServerUrl(url);
+  };
+
+  const handleReconfigure = () => {
+    //navigation.replace('ServerConfig');
+  };
 
   const {
     control,
@@ -53,21 +77,17 @@ export const LoginScreen = ({ navigation }: any) => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
     
     try {
-      // ✅ Utiliser dispatch pour appeler l'action de login
       await dispatch(login({
         email: data.email,
         password: data.password
       })).unwrap();
       
-      // ✅ Si on arrive ici, le login a réussi
-      // Le AppNavigator détectera automatiquement le user et naviguera
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
       
     } catch (error: any) {
       console.error('Erreur login:', error);
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
       
-      // Afficher l'erreur à l'utilisateur
       Alert.alert(
         'Erreur de connexion',
         error.message || 'Email ou mot de passe incorrect'
@@ -80,7 +100,6 @@ export const LoginScreen = ({ navigation }: any) => {
   const handleBiometricLogin = async () => {
     const result = await authenticate('Connectez-vous avec votre empreinte');
     if (result.success) {
-      // Login biométrique réussi
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
       navigation.replace('Main');
     }
@@ -102,6 +121,21 @@ export const LoginScreen = ({ navigation }: any) => {
           <View style={styles.logoContainer}>
             <MaterialCommunityIcons name="shield-account" size={100} color="white" />
             <Text style={styles.appName}>Présence Pro</Text>
+            
+            {serverUrl && (
+              <View style={styles.serverInfo}>
+                <Text style={styles.serverUrl}>{serverUrl}</Text>
+                <Button
+                  mode="text"
+                  onPress={handleReconfigure}
+                  compact
+                  textColor="white"
+                  icon="pencil"
+                >
+                  Modifier
+                </Button>
+              </View>
+            )}
           </View>
 
           <View style={styles.formContainer}>
@@ -210,15 +244,26 @@ const styles = StyleSheet.create({
     marginTop: 10,
     textAlign: 'center',
   },
+  serverInfo: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginTop: 10,
+    backgroundColor: 'rgba(255,255,255,0.2)',
+    paddingHorizontal: 15,
+    paddingVertical: 5,
+    borderRadius: 20,
+  },
+  serverUrl: {
+    color: 'white',
+    fontSize: 12,
+    marginRight: 10,
+  },
   formContainer: {
     backgroundColor: 'white',
     borderRadius: 15,
     padding: 20,
     shadowColor: '#000',
-    shadowOffset: {
-      width: 0,
-      height: 2,
-    },
+    shadowOffset: { width: 0, height: 2 },
     shadowOpacity: 0.25,
     shadowRadius: 3.84,
     elevation: 5,

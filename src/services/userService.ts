@@ -1,23 +1,7 @@
 // mobile/src/services/userService.ts
 import api from "./api";
+import { User } from "../types/user";
 
-export interface User {
-  id: string;
-  email: string;
-  nom: string;
-  prenom: string;
-  telephone?: string;
-  roles: string[];
-  isActive: boolean;
-  createdAt?: string | null;
-  lastLogin?: string | null;
-  pinCode?: string;
-  superviseur?: {
-    id: string;
-    nom: string;
-    prenom: string;
-  };
-}
 
 export interface UserFormData {
   email: string;
@@ -39,6 +23,29 @@ const ROLE_HIERARCHY: Record<string, number> = {
 };
 
 /**
+ * Fonction utilitaire pour normaliser un utilisateur
+ */
+const normalizeUser = (user: any): User => {
+  return {
+    id: user.id,
+    email: user.email || "",
+    nom: user.nom || "",
+    prenom: user.prenom || "",
+    telephone: user.telephone || "",
+    roles: user.roles || ["ROLE_AGENT"],
+    isActive: user.isActive ?? true,
+    createdAt: user.createdAt || user.created_at || null,
+    lastLogin: user.lastLogin || user.last_login || null,
+    pinCode: user.pinCode,
+    superviseur: user.superviseur ? {
+      id: user.superviseur.id,
+      nom: user.superviseur.nom,
+      prenom: user.superviseur.prenom,
+    } : undefined,
+  };
+};
+
+/**
  * Extrait et normalise les utilisateurs de la réponse API Platform
  */
 const extractUsers = (response: any): User[] => {
@@ -51,33 +58,17 @@ const extractUsers = (response: any): User[] => {
       response["member"].length,
       "utilisateurs"
     );
-
-    return response["member"].map((user: any) => ({
-      id: user.id,
-      email: user.email || "",
-      nom: user.nom || "",
-      prenom: user.prenom || "",
-      telephone: user.telephone || "",
-      roles: user.roles || ["ROLE_AGENT"],
-      isActive: user.isActive ?? true,
-      createdAt: user.createdAt || user.created_at || null,
-      lastLogin: user.lastLogin || user.last_login || null,
-    }));
+    return response["member"].map(normalizeUser);
   }
 
   // Format tableau simple
   if (Array.isArray(response)) {
-    return response.map((user: any) => ({
-      id: user.id,
-      email: user.email || "",
-      nom: user.nom || "",
-      prenom: user.prenom || "",
-      telephone: user.telephone || "",
-      roles: user.roles || ["ROLE_AGENT"],
-      isActive: user.isActive ?? true,
-      createdAt: user.createdAt || user.created_at || null,
-      lastLogin: user.lastLogin || user.last_login || null,
-    }));
+    return response.map(normalizeUser);
+  }
+
+  // Format objet unique
+  if (response && response.id) {
+    return [normalizeUser(response)];
   }
 
   console.warn("⚠️ Format de réponse non reconnu:", response);
@@ -135,19 +126,7 @@ export const userService = {
   async getById(id: string): Promise<User> {
     try {
       const response = await api.get(`/users/${id}`);
-      const user = response.data;
-
-      return {
-        id: user.id,
-        email: user.email || "",
-        nom: user.nom || "",
-        prenom: user.prenom || "",
-        telephone: user.telephone || "",
-        roles: user.roles || ["ROLE_AGENT"],
-        isActive: user.isActive ?? true,
-        createdAt: user.createdAt || user.created_at || null,
-        lastLogin: user.lastLogin || user.last_login || null,
-      };
+      return normalizeUser(response.data);
     } catch (error) {
       console.error(`❌ Erreur getById pour l'ID ${id}:`, error);
       throw error;
@@ -169,7 +148,7 @@ export const userService = {
         roles: userData.roles,
         isActive: userData.isActive,
       });
-      return response.data;
+      return normalizeUser(response.data);
     } catch (error) {
       console.error("❌ Erreur create:", error);
       throw error;
@@ -203,9 +182,11 @@ export const userService = {
         updateData
       );
 
-      // Tentative avec PUT d'abord
+      // Tentative avec PATCH d'abord
       const response = await api.patch(`/users/${id}`, updateData);
-      return response.data;
+      
+      // ✅ Normaliser la réponse avant de la retourner
+      return normalizeUser(response.data);
     } catch (error: any) {
       console.error("❌ Erreur update:", error.response?.data);
 
@@ -233,7 +214,9 @@ export const userService = {
         console.log("📦 Tentative avec données complètes:", fullData);
 
         const retryResponse = await api.put(`/users/${id}`, fullData);
-        return retryResponse.data;
+        
+        // ✅ Normaliser la réponse avant de la retourner
+        return normalizeUser(retryResponse.data);
       }
 
       throw error;
@@ -250,7 +233,7 @@ export const userService = {
       const response = await api.patch(`/users/${id}`, {
         password: newPassword,
       });
-      return response.data;
+      return normalizeUser(response.data);
     } catch (error) {
       console.error("❌ Erreur changePassword:", error);
       throw error;
@@ -279,7 +262,7 @@ export const userService = {
   async toggleStatus(id: string, actif: boolean): Promise<User> {
     try {
       const response = await api.patch(`/users/${id}`, { actif });
-      return response.data;
+      return normalizeUser(response.data);
     } catch (error) {
       console.error(`❌ Erreur toggleStatus pour l'ID ${id}:`, error);
       throw error;
@@ -341,4 +324,4 @@ export const userService = {
 };
 
 // Export de la hiérarchie pour utilisation ailleurs si nécessaire
-export { ROLE_HIERARCHY };
+export { ROLE_HIERARCHY,User };
