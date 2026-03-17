@@ -373,10 +373,10 @@ export const tourneeService = {
       
       // 2. Créer une présence dans la base de données
       const presenceData: PresenceData = {
-        site: `/api/sites/${siteId}`,
-        tournee: `/api/tournees/${tourneeId}`,
-        agent: tournee.controleur?.id ? `/api/users/${tournee.controleur.id}` : null,
-        controleur: `/api/users/${tournee.controleur.id}`,
+        site: `/sites/${siteId}`,
+        tournee: `/tournees/${tourneeId}`,
+        agent: tournee.controleur?.id ? `/users/${tournee.controleur.id}` : null,
+        controleur: `/users/${tournee.controleur.id}`,
         dateValidation: data.timestamp || new Date().toISOString(),
         geolocalisation: data.geolocalisation,
         signatureControleur: data.signature,

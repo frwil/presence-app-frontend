@@ -57,7 +57,7 @@ export const LoginScreen = ({ navigation }: Props) => {
   };
 
   const handleReconfigure = () => {
-    //navigation.replace('ServerConfig');
+    navigation.navigate('ServerConfig');
   };
 
   const {

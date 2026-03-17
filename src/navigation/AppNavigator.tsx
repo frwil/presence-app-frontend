@@ -351,7 +351,12 @@ export const AppNavigator = () => {
       <Stack.Navigator screenOptions={{ headerShown: false }}>
         {!user ? (
           isConfigured ? (
+            <>
             <Stack.Screen name="Login" component={LoginScreen} />
+            <Stack.Screen name="ServerConfig">
+              {() => <ServerConfigScreen onConfigured={handleConfigured} />}
+            </Stack.Screen>
+            </>
           ) : (
             <Stack.Screen name="ServerConfig">
               {() => <ServerConfigScreen onConfigured={handleConfigured} />}

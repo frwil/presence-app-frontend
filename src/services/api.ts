@@ -114,7 +114,7 @@ api.interceptors.response.use(
           
           if (refreshToken) {
             console.log('🔄 Tentative de rafraîchissement du token...');
-            const response = await axios.post(`${BASE_URL}/api/token/refresh`, {
+            const response = await axios.post(`${BASE_URL}/token/refresh`, {
               refresh_token: refreshToken
             });
             

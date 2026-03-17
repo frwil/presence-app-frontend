@@ -19,16 +19,19 @@ import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityI
 import { LinearGradient } from 'expo-linear-gradient';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Haptics from 'expo-haptics';
-import { testApiConnection } from '../../services/api';
+import { testApiConnection, setBaseUrl } from '../../services/api';
+import { useNavigation, StackActions } from '@react-navigation/native'; // ✅ Ajouter StackActions
 
 interface ServerConfigScreenProps {
-  onConfigured: () => void;
+  onConfigured?: () => void;
 }
 
 export const ServerConfigScreen = ({ onConfigured }: ServerConfigScreenProps) => {
   const [serverUrl, setServerUrl] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  
+  const navigation = useNavigation(); // ✅ Typage implicite
 
   const validateUrl = (url: string) => {
     // Ajouter https:// si manquant
@@ -60,14 +63,34 @@ export const ServerConfigScreen = ({ onConfigured }: ServerConfigScreenProps) =>
       
       if (isConnected) {
         // Sauvegarder l'URL
-        await AsyncStorage.setItem('serverUrl', formattedUrl);
+        await AsyncStorage.setItem('serverUrl', formattedUrl+'/api');
         
         // Mettre à jour l'instance API
-        const { setBaseUrl } = require('../../services/api');
         setBaseUrl(formattedUrl);
         
         Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-        onConfigured();
+        
+        // ✅ Afficher un message de succès
+        Alert.alert(
+          'Configuration réussie',
+          'Le serveur a été configuré avec succès. Vous allez être redirigé vers la page de connexion.',
+          [
+            {
+              text: 'OK',
+              onPress: () => {
+                // ✅ Appeler onConfigured si fourni
+                if (onConfigured) {
+                  onConfigured();
+                  navigation.dispatch(StackActions.replace('Login'));
+                } else {
+                  // ✅ Utiliser StackActions pour remplacer l'écran
+                  navigation.dispatch(StackActions.replace('Login'));
+                }
+              }
+            }
+          ]
+        );
+        
       } else {
         setError('Impossible de joindre le serveur. Vérifiez l\'adresse.');
         Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
