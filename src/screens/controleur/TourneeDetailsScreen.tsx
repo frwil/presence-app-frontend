@@ -64,9 +64,7 @@ export const TourneeDetailsScreen = ({ route, navigation }: any) => {
 
     setLoading(true);
     try {
-      console.log(`📡 Chargement des détails de la tournée ${tourneeId}...`);
       const data = await tourneeService.getTourneeById(tourneeId);
-      console.log("✅ Détails chargés:", data);
       setTournee(data);
     } catch (error) {
       console.error("❌ Erreur chargement détails:", error);
@@ -86,16 +84,12 @@ export const TourneeDetailsScreen = ({ route, navigation }: any) => {
     setActionLoading(true);
 
     try {
-      // ✅ 1. Vérifier si on a déjà une position
       let currentLocation = location;
 
-      // ✅ 2. Si pas de position, essayer d'en obtenir une
       if (!currentLocation) {
-        console.log("📍 Demande de position...");
         currentLocation = await getCurrentLocation();
       }
 
-      // ✅ 3. Vérifier si on a réussi à obtenir une position
       if (!currentLocation) {
         Alert.alert(
           "Position non disponible",
@@ -112,7 +106,6 @@ export const TourneeDetailsScreen = ({ route, navigation }: any) => {
         return;
       }
 
-      // ✅ 4. Démarrer la tournée avec la position obtenue
       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
 
       await tourneeService.startTournee(tourneeId, {
@@ -157,7 +150,6 @@ export const TourneeDetailsScreen = ({ route, navigation }: any) => {
             try {
               Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
 
-              // Calculer une distance approximative (vous pouvez améliorer ce calcul)
               const distance = tournee?.distanceParcourue || 0;
 
               await tourneeService.endTournee(
@@ -189,7 +181,6 @@ export const TourneeDetailsScreen = ({ route, navigation }: any) => {
   const handleDeleteTournee = async () => {
     if (!tournee) return;
 
-    // Vérifier les permissions
     const isControleur = user?.roles?.includes("ROLE_CONTROLEUR");
     const isSuperAdmin = user?.roles?.includes("ROLE_SUPERADMIN");
 
@@ -281,15 +272,27 @@ export const TourneeDetailsScreen = ({ route, navigation }: any) => {
       return;
     }
   
-    if (item.visite) {
-      Alert.alert('Info', 'Ce site a déjà été validé');
+    const presenceExistante = tournee?.presences?.find(
+      p => p.site?.id === item.siteId
+    );
+
+    if (presenceExistante) {
+      const dateValidation = presenceExistante.dateArrivee 
+        ? new Date(presenceExistante.dateArrivee).toLocaleDateString("fr-FR")
+        : "date inconnue";
+      const statutTexte = presenceExistante.statut === 'present' ? 'Présent' : 'Absent';
+      const motifTexte = presenceExistante.motifAbsence ? `\nMotif: ${presenceExistante.motifAbsence}` : '';
+      
+      Alert.alert(
+        "Site déjà validé",
+        `Ce site a été validé le ${dateValidation}\nStatut: ${statutTexte}${motifTexte}`,
+        [{ text: "OK" }]
+      );
       return;
     }
   
-    // Récupérer les infos du site depuis tournee.sites
     const site = tournee?.sites?.find(s => s.id === item.siteId);
   
-    // ✅ Navigation avec toutes les coordonnées
     navigation.navigate('ValidateSite', {
       tourneeId: tourneeId,
       siteId: item.siteId,
@@ -359,9 +362,11 @@ export const TourneeDetailsScreen = ({ route, navigation }: any) => {
     }
   };
 
-  const formatDate = (dateString: string) => {
+  const formatDate = (dateString: string | undefined) => {
+    if (!dateString) return "Non définie";
     try {
       const date = new Date(dateString);
+      if (isNaN(date.getTime())) return "Date invalide";
       return date.toLocaleDateString("fr-FR", {
         day: "2-digit",
         month: "2-digit",
@@ -374,10 +379,37 @@ export const TourneeDetailsScreen = ({ route, navigation }: any) => {
     }
   };
 
-  // Utiliser la méthode du service pour calculer la progression
-  const getOrdreVisiteStats = () => {
-    if (!tournee) return { visited: 0, total: 0, percentage: 0 };
-    return tourneeService.calculateProgress(tournee);
+  const getPresenceStats = () => {
+    if (!tournee || !tournee.ordreVisite || !Array.isArray(tournee.ordreVisite)) {
+      return { visited: 0, total: 0, percentage: 0 };
+    }
+
+    const total = tournee.ordreVisite.length;
+    const visited = tournee.ordreVisite.filter(item => 
+      tournee.presences?.some(p => p.site?.id === item.siteId)
+    ).length;
+
+    return {
+      total,
+      visited,
+      percentage: total > 0 ? (visited / total) * 100 : 0
+    };
+  };
+
+  const getPresenceForSite = (siteId: number) => {
+    if (!tournee?.presences || !Array.isArray(tournee.presences)) {
+      return undefined;
+    }
+    return tournee.presences.find(p => p.site?.id === siteId);
+  };
+
+  // ✅ Fonction sécurisée pour obtenir le nom du contrôleur
+  const getControleurName = () => {
+    if (!tournee?.controleur) return "Non assigné";
+    const prenom = tournee.controleur.prenom || "";
+    const nom = tournee.controleur.nom || "";
+    if (!prenom && !nom) return "Contrôleur inconnu";
+    return `${prenom} ${nom}`.trim();
   };
 
   if (!tourneeId) {
@@ -412,11 +444,7 @@ export const TourneeDetailsScreen = ({ route, navigation }: any) => {
     );
   }
 
-  const {
-    visited: sitesVisites,
-    total: totalSites,
-    percentage: progression,
-  } = getOrdreVisiteStats();
+  const { visited: sitesVisites, total: totalSites, percentage: progression } = getPresenceStats();
   const isControleur = user?.roles?.includes("ROLE_CONTROLEUR");
   const isAdmin = user?.roles?.includes("ROLE_ADMIN");
   const isSuperAdmin = user?.roles?.includes("ROLE_SUPERADMIN");
@@ -433,7 +461,6 @@ export const TourneeDetailsScreen = ({ route, navigation }: any) => {
         <RefreshControl refreshing={refreshing} onRefresh={onRefresh} />
       }
     >
-      {/* En-tête avec menu */}
       <View style={styles.header}>
         <View style={styles.headerLeft}>
           <Text style={styles.title}>{tournee.nom || "Tournée"}</Text>
@@ -450,7 +477,6 @@ export const TourneeDetailsScreen = ({ route, navigation }: any) => {
             {getStatutLabel(tournee.statut)}
           </Chip>
 
-          {/* Menu d'actions */}
           {(canDelete || canArchive) && (
             <Menu
               visible={menuVisible}
@@ -488,7 +514,6 @@ export const TourneeDetailsScreen = ({ route, navigation }: any) => {
         </View>
       </View>
 
-      {/* Progression */}
       <Card style={styles.card}>
         <Card.Content>
           <View style={styles.progressionHeader}>
@@ -503,7 +528,6 @@ export const TourneeDetailsScreen = ({ route, navigation }: any) => {
         </Card.Content>
       </Card>
 
-      {/* Informations */}
       <Card style={styles.card}>
         <Card.Title title="Informations" />
         <Card.Content>
@@ -515,7 +539,7 @@ export const TourneeDetailsScreen = ({ route, navigation }: any) => {
           <Divider />
           <List.Item
             title="Contrôleur"
-            description={`${tournee.controleur.prenom} ${tournee.controleur.nom}`}
+            description={getControleurName()}
             left={(props) => <List.Icon {...props} icon="account" />}
           />
           {tournee.dateFin && (
@@ -533,9 +557,7 @@ export const TourneeDetailsScreen = ({ route, navigation }: any) => {
               <Divider />
               <List.Item
                 title="Distance"
-                description={`${(tournee.distanceParcourue / 1000).toFixed(
-                  1
-                )} km`}
+                description={`${(tournee.distanceParcourue / 1000).toFixed(1)} km`}
                 left={(props) => (
                   <List.Icon {...props} icon="map-marker-distance" />
                 )}
@@ -545,7 +567,7 @@ export const TourneeDetailsScreen = ({ route, navigation }: any) => {
         </Card.Content>
       </Card>
 
-      {/* Liste des sites avec ordreVisite */}
+      {/* Liste des sites avec présence */}
       <Card style={styles.card}>
         <Card.Title title="Sites à visiter" />
         <Card.Content>
@@ -555,14 +577,14 @@ export const TourneeDetailsScreen = ({ route, navigation }: any) => {
             tournee.ordreVisite
               .sort((a, b) => a.ordre - b.ordre)
               .map((item, index) => {
-                // ✅ Chercher le site correspondant dans tournee.sites
                 const site = tournee.sites?.find((s) => s.id === item.siteId);
+                const presence = getPresenceForSite(item.siteId);
 
                 return (
                   <TouchableOpacity
                     key={`${item.siteId}-${item.ordre}`}
                     onPress={() => handleValidateSite(item)}
-                    disabled={item.visite || tournee.statut !== "en_cours"}
+                    disabled={!!presence || tournee.statut !== "en_cours"}
                     activeOpacity={0.7}
                   >
                     <View style={styles.siteItem}>
@@ -570,7 +592,7 @@ export const TourneeDetailsScreen = ({ route, navigation }: any) => {
                         <View
                           style={[
                             styles.siteNumber,
-                            item.visite && styles.siteNumberVisited,
+                            presence && styles.siteNumberVisited,
                           ]}
                         >
                           <Text style={styles.siteNumberText}>
@@ -578,7 +600,6 @@ export const TourneeDetailsScreen = ({ route, navigation }: any) => {
                           </Text>
                         </View>
                         <View style={styles.siteDetails}>
-                          {/* ✅ Utiliser les données du site trouvé */}
                           <Text style={styles.siteName}>
                             {site?.nom || `Site #${item.siteId}`}
                           </Text>
@@ -590,23 +611,39 @@ export const TourneeDetailsScreen = ({ route, navigation }: any) => {
                               Prévu: {item.heurePrevue}
                             </Text>
                           )}
-                          {item.heureReelle && (
-                            <Text
-                              style={[styles.siteTime, styles.siteTimeReelle]}
-                            >
-                              Réel: {item.heureReelle}
-                            </Text>
+                          {presence && (
+                            <>
+                              <Text style={[styles.siteTime, styles.siteTimeReelle]}>
+                                Validé: {presence.dateArrivee ? formatDate(presence.dateArrivee) : "Date inconnue"}
+                              </Text>
+                              <View style={styles.presenceBadge}>
+                                <MaterialCommunityIcons
+                                  name={presence.statut === 'present' ? 'check-circle' : 'close-circle'}
+                                  size={14}
+                                  color={presence.statut === 'present' ? '#27ae60' : '#e74c3c'}
+                                />
+                                <Text style={[
+                                  styles.presenceText,
+                                  { color: presence.statut === 'present' ? '#27ae60' : '#e74c3c' }
+                                ]}>
+                                  {presence.statut === 'present' ? 'Présent' : 'Absent'}
+                                </Text>
+                              </View>
+                            </>
                           )}
                         </View>
                       </View>
                       <View style={styles.siteStatus}>
-                        {item.visite ? (
+                        {presence ? (
                           <Chip
-                            icon="check"
-                            style={styles.siteVisiteChip}
+                            icon={presence.statut === 'present' ? 'check' : 'close'}
+                            style={[
+                              styles.siteVisiteChip,
+                              { backgroundColor: presence.statut === 'present' ? '#27ae60' : '#e74c3c' }
+                            ]}
                             textStyle={{ color: "white", fontSize: 12 }}
                           >
-                            Validé
+                            {presence.statut === 'present' ? 'Présent' : 'Absent'}
                           </Chip>
                         ) : (
                           tournee.statut === "en_cours" && (
@@ -630,7 +667,6 @@ export const TourneeDetailsScreen = ({ route, navigation }: any) => {
         </Card.Content>
       </Card>
 
-      {/* Notes */}
       {tournee.notes && (
         <Card style={styles.card}>
           <Card.Title title="Notes" />
@@ -640,7 +676,6 @@ export const TourneeDetailsScreen = ({ route, navigation }: any) => {
         </Card>
       )}
 
-      {/* Actions */}
       <View style={styles.actions}>
         {tournee.statut === "planifiee" && (
           <Button
@@ -650,6 +685,7 @@ export const TourneeDetailsScreen = ({ route, navigation }: any) => {
             disabled={actionLoading}
             style={[styles.actionButton, styles.startButton]}
             icon="play"
+            textColor="#ffffff"
           >
             Démarrer la tournée
           </Button>
@@ -663,6 +699,7 @@ export const TourneeDetailsScreen = ({ route, navigation }: any) => {
             disabled={actionLoading}
             style={[styles.actionButton, styles.endButton]}
             icon="stop"
+            textColor="#ffffff"
           >
             Terminer la tournée
           </Button>
@@ -674,6 +711,7 @@ export const TourneeDetailsScreen = ({ route, navigation }: any) => {
           style={styles.mapButton}
           icon="map"
           disabled={!tournee.ordreVisite || tournee.ordreVisite.length === 0}
+          textColor="#2c3e50"
         >
           Voir sur la carte
         </Button>
@@ -686,6 +724,7 @@ export const TourneeDetailsScreen = ({ route, navigation }: any) => {
             }
             style={styles.reportButton}
             icon="file-document"
+            textColor="#2c3e50"
           >
             Voir le rapport
           </Button>
@@ -825,13 +864,23 @@ const styles = StyleSheet.create({
   },
   siteTimeReelle: {
     color: "#27ae60",
+    fontWeight: "500",
+  },
+  presenceBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginTop: 2,
+  },
+  presenceText: {
+    fontSize: 11,
+    marginLeft: 4,
+    fontWeight: '500',
   },
   siteStatus: {
     flexDirection: "row",
     alignItems: "center",
   },
   siteVisiteChip: {
-    backgroundColor: "#27ae60",
     height: 32,
   },
   divider: {
@@ -871,3 +920,5 @@ const styles = StyleSheet.create({
     marginTop: 4,
   },
 });
+
+export default TourneeDetailsScreen;

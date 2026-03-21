@@ -79,6 +79,7 @@ const ControleurStack = () => (
 
 // Navigation pour les contrôleurs (version Tabs)
 const ControleurTabs = () => (
+  <>
   <Tab.Navigator
     screenOptions={({ route }) => ({
       tabBarIcon: ({ focused, color, size }) => {
@@ -111,11 +112,17 @@ const ControleurTabs = () => (
       options={{ title: "Tournées" }}
     />
     <Tab.Screen
+      name="TourneeDetails"
+      component={TourneeDetailsScreen}
+      options={{ title: "Détails de la tournée" }}
+    />
+    <Tab.Screen
       name="Profil"
       component={ProfileScreen}
       options={{ title: "Profil" }}
     />
   </Tab.Navigator>
+  </>
 );
 
 // Stack pour Superadmin
@@ -295,7 +302,7 @@ const MainRouter = () => {
   }
 
   if (user.roles?.includes("ROLE_CONTROLEUR")) {
-    return <ControleurTabs />;
+    return <ControleurStack />;
   }
 
   if (user.roles?.includes("ROLE_AGENT")) {

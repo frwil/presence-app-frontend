@@ -38,6 +38,188 @@ export const TourneeListScreen = ({ navigation }: any) => {
   const { user } = useAuth();
   const [menuVisible, setMenuVisible] = useState<{ [key: number]: boolean }>({});
 
+  // ✅ Définir les fonctions avant leur utilisation
+  const toggleMenu = (tourneeId: number) => {
+    setMenuVisible(prev => ({
+      ...prev,
+      [tourneeId]: !prev[tourneeId]
+    }));
+  };
+
+  const handleDeleteTournee = async (tournee: Tournee) => {
+    const isControleur = user?.roles?.includes('ROLE_CONTROLEUR');
+    
+    if (isControleur && !tourneeService.canControleurDelete(tournee)) {
+      Alert.alert(
+        'Suppression impossible',
+        'Un contrôleur ne peut supprimer que les tournées non démarrées (statut "planifiée").'
+      );
+      return;
+    }
+
+    Alert.alert(
+      'Confirmation',
+      `Voulez-vous vraiment supprimer la tournée "${tournee.nom || 'Sans nom'}" ?`,
+      [
+        { text: 'Annuler', style: 'cancel' },
+        {
+          text: 'Supprimer',
+          style: 'destructive',
+          onPress: async () => {
+            try {
+              await tourneeService.deleteTournee(tournee.id);
+              loadTournees();
+              Alert.alert('Succès', 'Tournée supprimée');
+            } catch (error) {
+              Alert.alert('Erreur', 'Impossible de supprimer la tournée');
+            }
+          },
+        },
+      ]
+    );
+  };
+
+  const handleArchiveTournee = async (tournee: Tournee) => {
+    if (!tourneeService.canArchive(tournee)) {
+      Alert.alert(
+        'Archivage impossible',
+        'Seules les tournées terminées ou en cours peuvent être archivées.'
+      );
+      return;
+    }
+
+    Alert.alert(
+      'Confirmation',
+      `Voulez-vous archiver la tournée "${tournee.nom || 'Sans nom'}" ?`,
+      [
+        { text: 'Annuler', style: 'cancel' },
+        {
+          text: 'Archiver',
+          onPress: async () => {
+            try {
+              await tourneeService.archiveTournee(tournee.id);
+              loadTournees();
+              Alert.alert('Succès', 'Tournée archivée');
+            } catch (error) {
+              Alert.alert('Erreur', 'Impossible d\'archiver la tournée');
+            }
+          },
+        },
+      ]
+    );
+  };
+
+  // ✅ Fonction de rendu d'une tournée
+  const renderTourneeItem = (tournee: Tournee) => {
+    const isControleur = user?.roles?.includes('ROLE_CONTROLEUR');
+    const isAdmin = user?.roles?.includes('ROLE_ADMIN');
+    const isSuperAdmin = user?.roles?.includes('ROLE_SUPERADMIN');
+
+    return (
+      <TouchableOpacity
+        key={tournee.id}
+        onPress={() => navigation.navigate('TourneeDetails', { tourneeId: tournee.id })}
+        onLongPress={() => toggleMenu(tournee.id)}
+        activeOpacity={0.7}
+      >
+        <Card style={styles.tourneeCard}>
+          <Card.Content>
+            {/* En-tête avec menu */}
+            <View style={styles.cardHeader}>
+              <View style={styles.dateContainer}>
+                <MaterialCommunityIcons name="calendar" size={20} color="#666" />
+                <Text style={styles.date}>{formatDate(tournee.dateDebut)}</Text>
+              </View>
+              
+              {/* Menu d'actions */}
+              <Menu
+                visible={menuVisible[tournee.id] || false}
+                onDismiss={() => toggleMenu(tournee.id)}
+                anchor={
+                  <TouchableOpacity onPress={() => toggleMenu(tournee.id)}>
+                    <MaterialCommunityIcons name="dots-vertical" size={24} color="#666" />
+                  </TouchableOpacity>
+                }
+              >
+                {(isSuperAdmin || (isControleur && tourneeService.canControleurDelete(tournee))) && (
+                  <Menu.Item
+                    onPress={() => {
+                      toggleMenu(tournee.id);
+                      handleDeleteTournee(tournee);
+                    }}
+                    title="Supprimer"
+                    leadingIcon="delete"
+                    titleStyle={{ color: '#e74c3c' }}
+                  />
+                )}
+                
+                {((isAdmin && tourneeService.canArchive(tournee)) || 
+                  (isSuperAdmin && tournee.statut !== 'archivee')) && (
+                  <Menu.Item
+                    onPress={() => {
+                      toggleMenu(tournee.id);
+                      handleArchiveTournee(tournee);
+                    }}
+                    title="Archiver"
+                    leadingIcon="archive"
+                  />
+                )}
+              </Menu>
+            </View>
+
+            {/* Chip de statut */}
+            <Chip
+              icon={getStatutIcon(tournee.statut)}
+              style={[styles.statutChip, { backgroundColor: getStatutColor(tournee.statut) }]}
+              textStyle={{ color: 'white', fontSize: 12 }}
+            >
+              {getStatutLabel(tournee.statut)}
+            </Chip>
+
+            {/* Infos supplémentaires */}
+            <View style={styles.infoContainer}>
+              <View style={styles.infoItem}>
+                <MaterialCommunityIcons name="map-marker" size={16} color="#666" />
+                <Text style={styles.infoText}>
+                  {tournee.sites?.length || 0} site(s)
+                </Text>
+              </View>
+              {tournee.distanceParcourue && tournee.distanceParcourue > 0 && (
+                <View style={styles.infoItem}>
+                  <MaterialCommunityIcons name="map-marker-distance" size={16} color="#666" />
+                  <Text style={styles.infoText}>
+                    {(tournee.distanceParcourue / 1000).toFixed(1)} km
+                  </Text>
+                </View>
+              )}
+            </View>
+
+            {/* Contrôleur */}
+            <View style={styles.controleurContainer}>
+              <MaterialCommunityIcons name="account" size={16} color="#666" />
+              <Text style={styles.controleurText}>
+                {tournee.controleur?.prenom} {tournee.controleur?.nom}
+              </Text>
+            </View>
+
+            {/* Bouton démarrer si planifiée */}
+            {tournee.statut === 'planifiee' && (
+              <Button
+                mode="contained"
+                onPress={() => handleStartTournee(tournee)}
+                style={styles.startButton}
+                icon="play"
+                textColor="#ffffff"
+              >
+                Démarrer
+              </Button>
+            )}
+          </Card.Content>
+        </Card>
+      </TouchableOpacity>
+    );
+  };
+
   useEffect(() => {
     loadTournees();
   }, []);
@@ -75,12 +257,10 @@ export const TourneeListScreen = ({ navigation }: any) => {
   const filterTournees = () => {
     let filtered = [...tournees];
     
-    // Filtre par statut
     if (filter !== 'all') {
       filtered = filtered.filter(t => t.statut === filter);
     }
     
-    // Filtre par date
     if (dateFilter && isValidDate(dateFilter)) {
       const filterDateStr = formatDateToString(dateFilter);
       filtered = filtered.filter(t => {
@@ -95,7 +275,6 @@ export const TourneeListScreen = ({ navigation }: any) => {
       });
     }
     
-    // Trier par date (plus récent en premier)
     filtered.sort((a, b) => {
       try {
         return new Date(b.dateDebut).getTime() - new Date(a.dateDebut).getTime();
@@ -107,12 +286,10 @@ export const TourneeListScreen = ({ navigation }: any) => {
     setFilteredTournees(filtered);
   };
 
-  // Fonction utilitaire pour valider une date
   const isValidDate = (date: any): boolean => {
     return date instanceof Date && !isNaN(date.getTime());
   };
 
-  // Formater une date en string YYYY-MM-DD
   const formatDateToString = (date: Date): string => {
     try {
       const year = date.getFullYear();
@@ -126,9 +303,7 @@ export const TourneeListScreen = ({ navigation }: any) => {
 
   const handleDateChange = (event: any, selectedDate?: Date) => {
     setShowDatePicker(false);
-    
     if (selectedDate && isValidDate(selectedDate)) {
-      console.log('📅 Date sélectionnée:', selectedDate);
       setDateFilter(selectedDate);
     }
   };
@@ -171,7 +346,6 @@ export const TourneeListScreen = ({ navigation }: any) => {
     try {
       const date = new Date(dateString);
       if (!isValidDate(date)) return 'Date invalide';
-      
       return date.toLocaleDateString('fr-FR', {
         day: '2-digit',
         month: '2-digit',
@@ -216,88 +390,6 @@ export const TourneeListScreen = ({ navigation }: any) => {
     }
   };
 
-  // Dans le rendu de chaque tournée, ajouter un menu d'actions
-const renderTourneeItem = (tournee: Tournee) => {
-  const isControleur = user?.roles?.includes('ROLE_CONTROLEUR');
-  const isAdmin = user?.roles?.includes('ROLE_ADMIN');
-  const isSuperAdmin = user?.roles?.includes('ROLE_SUPERADMIN');
-
-  return (
-    <TouchableOpacity
-      key={tournee.id}
-      onPress={() => navigation.navigate('TourneeDetails', { tourneeId: tournee.id })}
-      onLongPress={() => toggleMenu(tournee.id)} // Menu au long press
-    >
-      <Card style={styles.tourneeCard}>
-        <Card.Content>
-          {/* En-tête avec menu */}
-          <View style={styles.cardHeader}>
-            <View style={styles.dateContainer}>
-              <MaterialCommunityIcons name="calendar" size={20} color="#666" />
-              <Text style={styles.date}>{formatDate(tournee.dateDebut)}</Text>
-            </View>
-            
-            {/* Menu d'actions */}
-            <Menu
-              visible={menuVisible[tournee.id] || false}
-              onDismiss={() => toggleMenu(tournee.id)}
-              anchor={
-                <TouchableOpacity onPress={() => toggleMenu(tournee.id)}>
-                  <MaterialCommunityIcons name="dots-vertical" size={24} color="#666" />
-                </TouchableOpacity>
-              }
-            >
-              {(isSuperAdmin || (isControleur && tourneeService.canControleurDelete(tournee))) && (
-                <Menu.Item
-                  onPress={() => {
-                    toggleMenu(tournee.id);
-                    handleDeleteTournee(tournee);
-                  }}
-                  title="Supprimer"
-                  leadingIcon="delete"
-                  titleStyle={{ color: '#e74c3c' }}
-                />
-              )}
-              
-              {isAdmin && tourneeService.canArchive(tournee) && (
-                <Menu.Item
-                  onPress={() => {
-                    toggleMenu(tournee.id);
-                    handleArchiveTournee(tournee);
-                  }}
-                  title="Archiver"
-                  leadingIcon="archive"
-                />
-              )}
-              
-              {isSuperAdmin && tournee.statut !== 'archivee' && (
-                <Menu.Item
-                  onPress={() => {
-                    toggleMenu(tournee.id);
-                    handleArchiveTournee(tournee);
-                  }}
-                  title="Archiver"
-                  leadingIcon="archive"
-                />
-              )}
-            </Menu>
-          </View>
-
-          {/* Chip de statut */}
-          <Chip
-            icon={getStatutIcon(tournee.statut)}
-            style={[styles.statutChip, { backgroundColor: getStatutColor(tournee.statut) }]}
-            textStyle={{ color: 'white' }}
-          >
-            {getStatutLabel(tournee.statut)}
-          </Chip>
-
-          {/* ... reste du contenu ... */}
-        </Card.Content>
-      </Card>
-    </TouchableOpacity>
-  );
-};
   if (loading && !refreshing) {
     return (
       <View style={styles.loadingContainer}>
@@ -305,83 +397,6 @@ const renderTourneeItem = (tournee: Tournee) => {
       </View>
     );
   }
-
-  
-// Fonction pour ouvrir/fermer le menu d'une tournée
-const toggleMenu = (tourneeId: number) => {
-  setMenuVisible(prev => ({
-    ...prev,
-    [tourneeId]: !prev[tourneeId]
-  }));
-};
-
-// Fonction pour gérer la suppression
-const handleDeleteTournee = async (tournee: Tournee) => {
-  // Vérifier les permissions selon le rôle
-  if (user?.roles?.includes('ROLE_CONTROLEUR')) {
-    if (!tourneeService.canControleurDelete(tournee)) {
-      Alert.alert(
-        'Suppression impossible',
-        'Un contrôleur ne peut supprimer que les tournées non démarrées (statut "planifiée").'
-      );
-      return;
-    }
-  }
-
-  Alert.alert(
-    'Confirmation',
-    `Voulez-vous vraiment supprimer la tournée "${tournee.nom || 'Sans nom'}" ?`,
-    [
-      { text: 'Annuler', style: 'cancel' },
-      {
-        text: 'Supprimer',
-        style: 'destructive',
-        onPress: async () => {
-          try {
-            await tourneeService.deleteTournee(tournee.id);
-            // Recharger la liste
-            loadTournees();
-            Alert.alert('Succès', 'Tournée supprimée');
-          } catch (error) {
-            Alert.alert('Erreur', 'Impossible de supprimer la tournée');
-          }
-        },
-      },
-    ]
-  );
-};
-
-// Fonction pour gérer l'archivage (pour admin)
-const handleArchiveTournee = async (tournee: Tournee) => {
-  if (!tourneeService.canArchive(tournee)) {
-    Alert.alert(
-      'Archivage impossible',
-      'Seules les tournées terminées ou en cours peuvent être archivées.'
-    );
-    return;
-  }
-
-  Alert.alert(
-    'Confirmation',
-    `Voulez-vous archiver la tournée "${tournee.nom || 'Sans nom'}" ?`,
-    [
-      { text: 'Annuler', style: 'cancel' },
-      {
-        text: 'Archiver',
-        onPress: async () => {
-          try {
-            await tourneeService.archiveTournee(tournee.id);
-            loadTournees();
-            Alert.alert('Succès', 'Tournée archivée');
-          } catch (error) {
-            Alert.alert('Erreur', 'Impossible d\'archiver la tournée');
-          }
-        },
-      },
-    ]
-  );
-};
-
 
   return (
     <View style={styles.container}>
@@ -400,7 +415,6 @@ const handleArchiveTournee = async (tournee: Tournee) => {
           style={styles.filtersScroll}
           contentContainerStyle={styles.filtersContent}
         >
-          {/* Filtre par statut */}
           <Chip
             selected={filter === 'all'}
             onPress={() => setFilter('all')}
@@ -434,10 +448,8 @@ const handleArchiveTournee = async (tournee: Tournee) => {
             Terminées
           </Chip>
 
-          {/* Séparateur vertical */}
           <View style={styles.filterDivider} />
 
-          {/* Filtre par date */}
           <TouchableOpacity onPress={() => setShowDatePicker(true)}>
             <Chip
               icon="calendar"
@@ -460,18 +472,15 @@ const handleArchiveTournee = async (tournee: Tournee) => {
         </ScrollView>
       </View>
 
-      {/* DatePicker */}
       {showDatePicker && (
         <DateTimePicker
           value={dateFilter || new Date()}
           mode="date"
           display={Platform.OS === 'ios' ? 'spinner' : 'default'}
           onChange={handleDateChange}
-          maximumDate={new Date()} // Optionnel: empêche de sélectionner des dates futures
         />
       )}
 
-      {/* Liste des tournées */}
       <ScrollView
         style={styles.list}
         refreshControl={
@@ -584,13 +593,27 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     elevation: 2,
   },
+  cardHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 12,
+  },
+  dateContainer: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flex: 1,
+  },
   date: {
     marginLeft: 8,
     fontSize: 16,
     fontWeight: '500',
+    color: '#2c3e50',
   },
   statutChip: {
     borderRadius: 8,
+    marginBottom: 12,
+    alignSelf: 'flex-start',
   },
   infoContainer: {
     flexDirection: 'row',
@@ -646,15 +669,6 @@ const styles = StyleSheet.create({
   bottomPadding: {
     height: 80,
   },
-  cardHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 12,
-  },
-  dateContainer: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    flex: 1,
-  },
 });
+
+export default TourneeListScreen;

@@ -38,7 +38,7 @@ const api = axios.create({
     'Content-Type': 'application/ld+json',
     'Accept': 'application/ld+json',
   },
-  timeout: 10000,
+  timeout: 60000,
 });
 
 api.interceptors.request.use(

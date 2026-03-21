@@ -79,6 +79,7 @@ export const ControleurDetailsScreen = ({ route, navigation }: any) => {
     if (controleur.enTournee) return '#f39c12';
     return '#27ae60';
   };
+  console.log(controleur.stats);
 
   const getStatutLabel = () => {
     if (!controleur) return 'Chargement...';
@@ -189,13 +190,13 @@ export const ControleurDetailsScreen = ({ route, navigation }: any) => {
       <View style={styles.statsGrid}>
         <Card style={styles.statCard}>
           <Card.Content>
-            <Text style={styles.statValue}>{controleur.stats?.tournees || 0}</Text>
+            <Text style={styles.statValue}>{controleur.tournees?.length || 0}</Text>
             <Text style={styles.statLabel}>Tournées</Text>
           </Card.Content>
         </Card>
         <Card style={styles.statCard}>
           <Card.Content>
-            <Text style={styles.statValue}>{controleur.stats?.sitesVisites || 0}</Text>
+            <Text style={styles.statValue}>{controleur.tournees?.sitesVisites || 0}</Text>
             <Text style={styles.statLabel}>Visites</Text>
           </Card.Content>
         </Card>
@@ -276,20 +277,14 @@ export const ControleurDetailsScreen = ({ route, navigation }: any) => {
             </Card>
           ) : (
             tournees.map((tournee) => {
-              // ✅ Vérification complète
-              if (!tournee) {
-                console.warn('Tournée null ou undefined');
-                return null;
-              }
-              
-              // ✅ Générer une clé unique même si l'ID est manquant
+              if (!tournee) return null;
               const key = tournee.id || `tournee-${Math.random()}`;
               
               return (
                 <TouchableOpacity
                   key={key}
                   onPress={() => handleTourneePress(tournee)}
-                  disabled={!tournee.id} // ✅ Désactiver si pas d'ID
+                  disabled={!tournee.id}
                 >
                   <Card style={[styles.tourneeCard, !tournee.id && styles.disabledCard]}>
                     <Card.Content>
@@ -327,21 +322,42 @@ export const ControleurDetailsScreen = ({ route, navigation }: any) => {
         <Card style={styles.statsCard}>
           <Card.Content>
             <Title>Performance</Title>
+            
+            {/* ✅ Statistiques détaillées depuis l'objet stats */}
             <View style={styles.performanceItem}>
               <Text>Présences validées</Text>
-              <Text style={styles.performanceValue}>{controleur.stats?.validees || 0}</Text>
+              <Text style={styles.performanceValue}>
+                {controleur.stats?.validees ?? 0}
+              </Text>
             </View>
+            
             <View style={styles.performanceItem}>
               <Text>Anomalies signalées</Text>
-              <Text style={styles.performanceValue}>{controleur.stats?.anomalies || 0}</Text>
+              <Text style={styles.performanceValue}>
+                {controleur.stats?.anomalies ?? 0}
+              </Text>
             </View>
+            
+            {/* ✅ Si ces champs n'existent pas dans votre API, utilisez des valeurs calculées */}
             <View style={styles.performanceItem}>
-              <Text>Retards</Text>
-              <Text style={styles.performanceValue}>{controleur.stats?.retards || 0}</Text>
+              <Text>Total présences</Text>
+              <Text style={styles.performanceValue}>
+                {controleur.stats?.presences ?? 0}
+              </Text>
             </View>
+            
             <View style={styles.performanceItem}>
-              <Text>Taux de ponctualité</Text>
-              <Text style={styles.performanceValue}>{controleur.stats?.ponctualite || 0}%</Text>
+              <Text>Tournées réalisées</Text>
+              <Text style={styles.performanceValue}>
+                {controleur.stats?.tournees ?? 0}
+              </Text>
+            </View>
+            
+            <View style={styles.performanceItem}>
+              <Text>Sites visités</Text>
+              <Text style={styles.performanceValue}>
+                {controleur.stats?.sitesVisites ?? 0}
+              </Text>
             </View>
           </Card.Content>
         </Card>

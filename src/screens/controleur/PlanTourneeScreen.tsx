@@ -213,7 +213,7 @@ export const PlanTourneeScreen = ({ navigation }: any) => {
         controleur: `/users/${user.id}`,
         dateDebut: dateDebut.toISOString(),
         statut: 'planifiee', // ← Maintenant c'est le bon type littéral
-        sites: selectedSites.map(site => `/sites/${site.id}`),
+        sites: selectedSites.map(site => parseInt(site.id)),
         ordreVisite: selectedSites.map(site => ({
           siteId: parseInt(site.id),
           ordre: site.ordre,

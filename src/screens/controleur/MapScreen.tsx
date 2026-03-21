@@ -8,14 +8,12 @@ import {
   Alert,
   Platform,
   Linking,
-  ScrollView,
 } from "react-native";
 import {
   Text,
   FAB,
   Card,
   ActivityIndicator,
-  Chip,
   Button,
   IconButton,
 } from "react-native-paper";
@@ -25,8 +23,10 @@ import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityI
 import { useFocusEffect } from "@react-navigation/native";
 import * as Haptics from 'expo-haptics';
 
-// ✅ Import correct du composant (CustomMapView, pas MapView)
+// ✅ Import correct du composant
 import { CustomMapView } from '@chauffleet/expo-custom-map';
+
+const { width, height } = Dimensions.get('window');
 
 interface MapSite {
   id: number;
@@ -48,8 +48,6 @@ export const MapScreen = ({ navigation, route }: any) => {
   const [loading, setLoading] = useState(true);
   const [showQRScanner, setShowQRScanner] = useState(false);
   const [scanning, setScanning] = useState(false);
-  const [mapReady, setMapReady] = useState(false);
-  const [mapError, setMapError] = useState<string | null>(null);
   const [region, setRegion] = useState({
     longitude: 2.3522,
     latitude: 48.8566,
@@ -58,10 +56,8 @@ export const MapScreen = ({ navigation, route }: any) => {
 
   const { location, getCurrentLocation, calculateDistance } = useLocation();
   const [cameraPermission, requestCameraPermission] = useCameraPermissions();
-  
 
   useEffect(() => {
-    // Sites de test avec des coordonnées valides à Paris
     setSites([
       {
         id: 1,
@@ -100,20 +96,18 @@ export const MapScreen = ({ navigation, route }: any) => {
     }, [])
   );
 
-  // Mettre à jour la région quand la position change
   useEffect(() => {
     if (location) {
       setRegion({
         longitude: location.longitude,
         latitude: location.latitude,
-        zoom: region.zoom,
+        zoom: 14,
       });
     }
   }, [location]);
 
   const handleSitePress = (site: MapSite) => {
     setSelectedSite(site);
-    // Centrer sur le site sélectionné
     setRegion({
       longitude: site.longitude,
       latitude: site.latitude,
@@ -184,11 +178,11 @@ export const MapScreen = ({ navigation, route }: any) => {
     }
   };
 
-  // Convertir nos sites en markers au format attendu par la lib (tuple [number, number])
   const mapMarkers = sites.map(site => ({
     coordinate: [site.longitude, site.latitude] as [number, number],
     title: site.nom,
     description: site.adresse,
+    // ✅ Utiliser des fonctions régulières, pas des worklets
     onPress: () => handleSitePress(site),
     children: (
       <View style={[styles.marker, { backgroundColor: getMarkerColor(site) }]}>
@@ -248,29 +242,29 @@ export const MapScreen = ({ navigation, route }: any) => {
   }
 
   return (
-    <View style={[styles.container, { flex: 1 }]}>
-      <CustomMapView
-        style={styles.map}
-        center={[region.longitude, region.latitude]}
-        zoom={region.zoom}
-        tileUrlTemplate="https://tile.openstreetmap.de/{z}/{x}/{y}.png"
-        markers={mapMarkers}
-        // ✅ On laisse la librairie gérer son propre type, on ne type pas le paramètre
-        onRegionChange={(region) => {
-          console.log('Région changée:', region);
-          // Ici on ne peut pas accéder à region.center car le type de la lib ne le contient pas
-          // La librairie doit fournir les informations de région d'une autre manière
-          // Ou on peut simplement ne pas mettre à jour notre état local
-        }}
-        onMapPress={(coordinate) => {
-          console.log('Carte pressée:', coordinate);
-          setSelectedSite(null);
-        }}
-        showUserLocation={true}
-        minZoom={1}
-        maxZoom={18}
-        
-      />
+    <View style={styles.container}>
+      {/* ✅ Carte avec dimensions fixes et callbacks simplifiés */}
+      <View style={{ width: width, height: height }}>
+        <CustomMapView
+          style={{ width: width, height: height }}
+          center={[region.longitude, region.latitude]}
+          zoom={region.zoom}
+          tileUrlTemplate="https://tile.openstreetmap.de/{z}/{x}/{y}.png"
+          markers={mapMarkers}
+          onRegionChange={(newRegion) => {
+            // ✅ Fonction simple sans worklet
+            console.log('Région changée:', newRegion);
+          }}
+          onMapPress={(coordinate) => {
+            // ✅ Fonction simple sans worklet
+            console.log('Carte pressée:', coordinate);
+            setSelectedSite(null);
+          }}
+          showUserLocation={true}
+          minZoom={1}
+          maxZoom={18}
+        />
+      </View>
 
       {/* Contrôles de carte */}
       <View style={styles.controlsContainer}>
@@ -280,6 +274,7 @@ export const MapScreen = ({ navigation, route }: any) => {
           onPress={centerOnUser}
           style={styles.controlButton}
           size={24}
+          iconColor="white"
         />
       </View>
 
@@ -329,6 +324,7 @@ export const MapScreen = ({ navigation, route }: any) => {
                 style={[styles.actionButton, styles.validateButton]}
                 icon="qrcode-scan"
                 disabled={selectedSite.visite}
+                textColor="#ffffff"
               >
                 {selectedSite.visite ? "Déjà validé" : "Valider"}
               </Button>
@@ -337,6 +333,7 @@ export const MapScreen = ({ navigation, route }: any) => {
                 onPress={() => handleGetDirections(selectedSite)}
                 style={[styles.actionButton, styles.directionsActionButton]}
                 icon="directions"
+                textColor="#2c3e50"
               >
                 Itinéraire
               </Button>
@@ -350,7 +347,12 @@ export const MapScreen = ({ navigation, route }: any) => {
         <Card style={styles.locationCard}>
           <Card.Content>
             <Text style={styles.locationText}>Position non disponible</Text>
-            <Button mode="contained" onPress={getCurrentLocation} style={styles.locationButton}>
+            <Button 
+              mode="contained" 
+              onPress={getCurrentLocation} 
+              style={styles.locationButton}
+              textColor="#ffffff"
+            >
               Obtenir ma position
             </Button>
           </Card.Content>
@@ -382,6 +384,13 @@ export const MapScreen = ({ navigation, route }: any) => {
         color="white"
         small
       />
+      <FAB
+        icon="account"
+        style={[styles.fab, styles.fabList1]}
+        onPress={() => navigation.navigate("Profile")}
+        color="white"
+        small
+      />
     </View>
   );
 };
@@ -389,18 +398,13 @@ export const MapScreen = ({ navigation, route }: any) => {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    width:'100%'
+    backgroundColor: '#f5f5f5',
   },
   loadingContainer: {
     flex: 1,
     justifyContent: 'center',
     alignItems: 'center',
-  },
-  map: {
-    width: '100%',
-    height: '100%',
-    backgroundColor: '#e0e0e0',
-    flex: 1,
+    width:500
   },
   marker: {
     width: 40,
@@ -425,13 +429,14 @@ const styles = StyleSheet.create({
     position: 'absolute',
     right: 16,
     top: 100,
-    backgroundColor: 'rgba(255,255,255,0.9)',
-    borderRadius: 30,
-    padding: 8,
+    backgroundColor: 'rgba(0,0,0,0.7)',
+    borderRadius: 40,
+    padding: 4,
     elevation: 5,
+    zIndex: 10,
   },
   controlButton: {
-    margin: 4,
+    margin: 0,
     backgroundColor: '#2c3e50',
   },
   selectedSiteCard: {
@@ -442,6 +447,7 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     elevation: 4,
     zIndex: 20,
+    backgroundColor: 'white',
   },
   selectedSiteHeader: {
     flexDirection: 'row',
@@ -500,6 +506,7 @@ const styles = StyleSheet.create({
   },
   actionButton: {
     flex: 1,
+    marginHorizontal: 4,
   },
   validateButton: {
     backgroundColor: "#2c3e50",
@@ -516,6 +523,7 @@ const styles = StyleSheet.create({
     elevation: 4,
     padding: 8,
     zIndex: 20,
+    backgroundColor: 'white',
   },
   locationText: {
     textAlign: 'center',
@@ -537,6 +545,11 @@ const styles = StyleSheet.create({
   fabList: {
     right: 16,
     bottom: 80,
+    backgroundColor: "#3498db",
+  },
+  fabList1: {
+    right: 16,
+    bottom: 145,
     backgroundColor: "#3498db",
   },
   closeScanner: {

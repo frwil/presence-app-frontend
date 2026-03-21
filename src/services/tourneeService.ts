@@ -13,9 +13,7 @@ export interface Tournee {
     prenom: string;
   };
   distanceParcourue?: number;
-  // Sites liés (ManyToMany)
   sites?: SiteLite[];
-  // Ordre de visite stocké en JSON
   ordreVisite?: OrdreVisiteItem[];
   createdAt: string;
   updatedAt?: string;
@@ -32,44 +30,50 @@ export interface SiteLite {
   type: string;
 }
 
+export interface Presence {
+  id: number;
+  site: {
+    id: number;
+    nom: string;
+  } | null;
+  statut: 'present' | 'absent' | 'en_attente';
+  dateArrivee: string;
+  dateDepart?: string;
+  motifAbsence?: string;
+  photos: string[];
+  geolocalisationValide?: boolean;
+  distanceSite?: number;
+  commentaire?: string;
+  signatureControleur?: string;
+}
+
 export interface OrdreVisiteItem {
   siteId: number;
   ordre: number;
   heurePrevue?: string;
   heureReelle?: string;
   visite: boolean;
+  presenceId?: number;
   siteNom?: string;
   siteAdresse?: string;
   siteLatitude?: number;
   siteLongitude?: number;
+  presence?: Presence;
 }
 
 export interface TourneeDetails extends Tournee {
   sites: SiteLite[];
   ordreVisite: OrdreVisiteItem[];
   notes?: string;
-  itineraire?: any[];
-  presences?: any[];
-}
-
-export interface ItineraireSite {
-  id: number;
-  nom: string;
-  adresse: string;
-  latitude: number;
-  longitude: number;
-  visite: boolean;
-  ordre?: number;
-  heurePrevue?: string;
-  heureReelle?: string;
+  presences: Presence[];
 }
 
 export interface CreateTourneeData {
   nom?: string;
-  controleur: string; // IRI comme "/api/users/5"
+  controleur: string;
   dateDebut: string;
-  statut: 'planifiee';
-  sites: string[]; // Liste d'IRIs comme ["/api/sites/1", "/api/sites/2"]
+  sites?: number[];
+  statut: string;
   ordreVisite?: {
     siteId: number;
     ordre: number;
@@ -77,26 +81,42 @@ export interface CreateTourneeData {
   }[];
 }
 
-export interface PresenceData {
-  site: string;
-  tournee: string;
-  agent?: string | null;
-  controleur: string;
-  dateValidation: string;
-  geolocalisation: {
-    latitude: number;
-    longitude: number;
-    accuracy?: number;
-  };
-  signatureControleur: string;
-  photos?: string[];
-  statut: string;
+export interface ValidationPhotoData {
+  statut: 'present' | 'absent';
+  pin: string;
+  latitude?: number;
+  longitude?: number;
+  accuracy?: number;
+  distance?: number;
+  geolocalisationValide?: boolean;
+  motifAbsence?: string;
+  commentaire?: string;
+  timestamp: string;
 }
 
-export interface ValidationResult {
-  presence: any;
-  tournee: Tournee;
+export interface ValidationPhotoResponse {
+  success: boolean;
+  message: string;
+  presence: Presence;
+  tournee: TourneeDetails;
+  filename: string;
+  photo_url: string;
 }
+
+// ✅ Fonction utilitaire pour formater l'heure de manière sécurisée
+const formatHeureSecurise = (dateString: string | undefined): string => {
+  if (!dateString) return '';
+  try {
+    const date = new Date(dateString);
+    if (isNaN(date.getTime())) return '';
+    return date.toLocaleTimeString('fr-FR', {
+      hour: '2-digit',
+      minute: '2-digit'
+    });
+  } catch (error) {
+    return '';
+  }
+};
 
 /**
  * Extrait et normalise les données de tournée depuis la réponse API
@@ -104,29 +124,67 @@ export interface ValidationResult {
 const extractTournees = (response: any): Tournee[] => {
   console.log("🔍 Extraction des tournées...");
 
-  // Fonction pour transformer un item individuel
-  const transformItem = (item: any): Tournee => ({
-    id: item.id,
-    nom: item.nom,
-    dateDebut: item.dateDebut,
-    dateFin: item.dateFin,
-    statut: item.statut,
-    controleur: item.controleur || { id: 0, nom: '', prenom: '' },
-    distanceParcourue: item.distanceParcourue,
-    sites: item.sites?.map((site: any) => ({
-      id: site.id,
-      nom: site.nom,
-      adresse: site.adresse,
-      ville: site.ville || '',
-      codePostal: site.codePostal || '',
-      latitude: parseFloat(site.latitude) || 0,
-      longitude: parseFloat(site.longitude) || 0,
-      type: site.type || 'entreprise',
-    })),
-    ordreVisite: item.ordreVisite || [],
-    createdAt: item.createdAt,
-    updatedAt: item.updatedAt,
-  });
+  const transformItem = (item: any): Tournee => {
+    // Transformer les présences avec sécurisation
+    const presences = (item.presences || []).map((p: any) => ({
+      id: p.id,
+      site: p.site ? {
+        id: p.site.id,
+        nom: p.site.nom || '',
+      } : null,
+      statut: p.statut || 'en_attente',
+      dateArrivee: p.dateArrivee || '',
+      dateDepart: p.dateDepart,
+      motifAbsence: p.motifAbsence,
+      photos: p.photos || [],
+      geolocalisationValide: p.geolocalisationValide,
+      distanceSite: p.distanceSite,
+      commentaire: p.commentaire,
+      signatureControleur: p.signatureControleur,
+    }));
+
+    // Transformer l'ordre de visite en enrichissant avec les présences
+    let ordreVisite = (item.ordreVisite || []).map((ov: any) => {
+      const presence = presences.find((p: Presence) => p.site?.id === ov.siteId);
+      return {
+        ...ov,
+        visite: !!presence,
+        presenceId: presence?.id,
+      };
+    });
+
+    // Construction de l'objet de base avec sécurisation du contrôleur
+    const controleur = item.controleur ? {
+      id: item.controleur.id || 0,
+      nom: item.controleur.nom || '',
+      prenom: item.controleur.prenom || '',
+    } : { id: 0, nom: '', prenom: '' };
+
+    const baseTournee: Tournee = {
+      id: item.id,
+      nom: item.nom,
+      dateDebut: item.dateDebut,
+      dateFin: item.dateFin,
+      statut: item.statut || 'planifiee',
+      controleur: controleur,
+      distanceParcourue: item.distanceParcourue,
+      sites: (item.sites || []).map((site: any) => ({
+        id: site.id,
+        nom: site.nom || '',
+        adresse: site.adresse || '',
+        ville: site.ville || '',
+        codePostal: site.codePostal || '',
+        latitude: parseFloat(site.latitude) || 0,
+        longitude: parseFloat(site.longitude) || 0,
+        type: site.type || 'entreprise',
+      })),
+      ordreVisite: ordreVisite,
+      createdAt: item.createdAt,
+      updatedAt: item.updatedAt,
+    };
+
+    return baseTournee;
+  };
 
   // Format collection (member)
   if (response && response["member"] && Array.isArray(response["member"])) {
@@ -155,19 +213,12 @@ export const tourneeService = {
     statut?: string;
     dateDebut?: string;
     dateFin?: string;
-    include?: string;
   }): Promise<Tournee[]> {
     try {
       let url = '/tournees?order[dateDebut]=desc';
       
-      // Ajouter le filtre contrôleur si nécessaire
-      if (filters?.include !== 'all') {
-        url += '&controleur=me';
-      }
-      
       if (filters?.statut) url += `&statut=${filters.statut}`;
-      if (filters?.dateDebut) url += `&dateDebut[after]=${filters.dateDebut}`;
-      if (filters?.dateFin) url += `&dateDebut[before]=${filters.dateFin}`;
+      if (filters?.dateDebut) url += `&date_debut=${filters.dateDebut}`;
       
       console.log('📡 GET:', url);
       const response = await api.get(url);
@@ -192,8 +243,7 @@ export const tourneeService = {
       
       if (filters?.statut) url += `&statut=${filters.statut}`;
       if (filters?.controleur) url += `&controleur=${filters.controleur}`;
-      if (filters?.dateDebut) url += `&dateDebut[after]=${filters.dateDebut}`;
-      if (filters?.dateFin) url += `&dateDebut[before]=${filters.dateFin}`;
+      if (filters?.dateDebut) url += `&date_debut=${filters.dateDebut}`;
       
       console.log('📡 GET (admin):', url);
       const response = await api.get(url);
@@ -205,7 +255,7 @@ export const tourneeService = {
   },
 
   /**
-   * Récupère les détails d'une tournée avec les sites
+   * Récupère les détails d'une tournée avec les sites et présences
    */
   async getTourneeById(id: number): Promise<TourneeDetails> {
     try {
@@ -214,79 +264,81 @@ export const tourneeService = {
       
       const response = await api.get(url);
       const tournees = extractTournees(response.data);
-      let tournee = tournees[0] as TourneeDetails;
+      const baseTournee = tournees[0];
       
-      console.log('📦 Données brutes:', {
-        ordreVisite: tournee.ordreVisite,
-        sites: tournee.sites
-      });
-      
-      // Enrichir les données si nécessaire
-      if (tournee.ordreVisite && tournee.ordreVisite.length > 0) {
-        // Si on a des sites, on enrichit avec leurs données
-        if (tournee.sites && tournee.sites.length > 0) {
-          tournee.ordreVisite = tournee.ordreVisite.map(item => {
-            const site = tournee.sites?.find(s => s.id === item.siteId);
-            return {
-              ...item,
-              siteNom: site?.nom || item.siteNom || `Site #${item.siteId}`,
-              siteAdresse: site?.adresse || item.siteAdresse || 'Adresse non disponible',
-              siteLatitude: site?.latitude || item.siteLatitude || 0,
-              siteLongitude: site?.longitude || item.siteLongitude || 0,
-            };
-          });
-        } 
-        // Sinon, on garde les données de ordreVisite mais on améliore les messages
-        else {
-          tournee.ordreVisite = tournee.ordreVisite.map(item => ({
-            ...item,
-            siteNom: item.siteNom || `Site #${item.siteId}`,
-            siteAdresse: item.siteAdresse || 'Adresse non disponible',
-          }));
-        }
+      if (!baseTournee) {
+        throw new Error(`Tournée ${id} non trouvée`);
       }
       
-      return tournee;
+      // ✅ Récupérer les présences depuis la réponse brute avec sécurisation
+      const rawData = response.data;
+      const presences = (rawData.presences || []).map((p: any) => ({
+        id: p.id,
+        site: p.site ? {
+          id: p.site.id,
+          nom: p.site.nom || '',
+        } : null,
+        statut: p.statut || 'en_attente',
+        dateArrivee: p.dateArrivee || '',
+        dateDepart: p.dateDepart,
+        motifAbsence: p.motifAbsence,
+        photos: p.photos || [],
+        geolocalisationValide: p.geolocalisationValide,
+        distanceSite: p.distanceSite,
+        commentaire: p.commentaire,
+        signatureControleur: p.signatureControleur,
+      }));
+
+      // Créer l'objet TourneeDetails
+      const tourneeDetails: TourneeDetails = {
+        ...baseTournee,
+        sites: baseTournee.sites || [],
+        ordreVisite: baseTournee.ordreVisite || [],
+        presences: presences,
+      };
+
+      console.log('📦 Données reçues:', {
+        ordreVisite: tourneeDetails.ordreVisite?.length,
+        sites: tourneeDetails.sites?.length,
+        presences: tourneeDetails.presences?.length
+      });
+
+      // ✅ Enrichir les données de l'ordre de visite avec sécurisation
+      if (tourneeDetails.ordreVisite && tourneeDetails.ordreVisite.length > 0) {
+        tourneeDetails.ordreVisite = tourneeDetails.ordreVisite.map(item => {
+          const site = tourneeDetails.sites?.find(s => s.id === item.siteId);
+          const presence = tourneeDetails.presences?.find(p => p.site?.id === item.siteId);
+          
+          return {
+            ...item,
+            siteNom: site?.nom || item.siteNom || `Site #${item.siteId}`,
+            siteAdresse: site?.adresse || item.siteAdresse || 'Adresse non disponible',
+            siteLatitude: site?.latitude || item.siteLatitude || 0,
+            siteLongitude: site?.longitude || item.siteLongitude || 0,
+            visite: !!presence,
+            presenceId: presence?.id,
+            presence: presence,
+            // ✅ Formatage sécurisé de l'heure réelle
+            heureReelle: presence && presence.dateArrivee 
+              ? formatHeureSecurise(presence.dateArrivee)
+              : (item.heureReelle || ''),
+          };
+        });
+      }
+      
+      return tourneeDetails;
     } catch (error) {
       console.error(`❌ Erreur chargement tournée ${id}:`, error);
       throw error;
     }
   },
 
-  /**
-   * Récupère les tournées d'un site spécifique
-   */
-  async getTourneesBySite(siteId: number): Promise<Tournee[]> {
-    try {
-      const response = await api.get(`/sites/${siteId}/tournees`);
-      return extractTournees(response.data);
-    } catch (error) {
-      console.error(`❌ Erreur chargement tournées du site ${siteId}:`, error);
-      throw error;
-    }
-  },
-
-  /**
-   * Crée une nouvelle tournée avec son itinéraire
-   */
+  // ... le reste du service reste identique
   async createTournee(data: CreateTourneeData): Promise<Tournee> {
     try {
-      console.log("📦 Création d'une tournée:", JSON.stringify(data, null, 2));
+      console.log("📦 Création d'une tournée:", data);
       
-      // S'assurer que les données sont au bon format
-      const payload = {
-        ...data,
-        statut: 'planifiee',
-        // S'assurer que ordreVisite est bien formaté
-        ordreVisite: data.ordreVisite?.map(item => ({
-          siteId: item.siteId,
-          ordre: item.ordre,
-          heurePrevue: item.heurePrevue,
-          visite: false // Initialiser à false
-        })) || []
-      };
-      
-      const response = await api.post('/tournees', payload);
+      const response = await api.post('/tournees', data);
       console.log("✅ Tournée créée:", response.data);
       return response.data;
     } catch (error: any) {
@@ -295,36 +347,13 @@ export const tourneeService = {
     }
   },
 
-  /**
-   * Met à jour l'ordre de visite d'une tournée
-   */
-  async updateOrdreVisite(tourneeId: number, ordreVisite: OrdreVisiteItem[]): Promise<Tournee> {
-    try {
-      console.log(`📦 Mise à jour ordre visite pour tournée ${tourneeId}:`, ordreVisite);
-      
-      const response = await api.patch(`/tournees/${tourneeId}`, { 
-        ordreVisite 
-      });
-      
-      console.log("✅ Ordre visite mis à jour:", response.data);
-      return response.data;
-    } catch (error) {
-      console.error(`❌ Erreur mise à jour ordre visite:`, error);
-      throw error;
-    }
-  },
-
-  /**
-   * Démarre une tournée
-   */
   async startTournee(id: number, location: { latitude: number; longitude: number }): Promise<Tournee> {
     try {
       console.log(`🚀 Démarrage tournée ${id} à:`, location);
       
-      const response = await api.patch(`/tournees/${id}`, {
-        statut: 'en_cours',
-        dateDebut: new Date().toISOString(),
-        itineraire: [location],
+      const response = await api.post(`/tournees/${id}/start`, {
+        latitude: location.latitude,
+        longitude: location.longitude,
       });
       
       console.log("✅ Tournée démarrée:", response.data);
@@ -335,17 +364,14 @@ export const tourneeService = {
     }
   },
 
-  /**
-   * Termine une tournée
-   */
   async endTournee(id: number, location: { latitude: number; longitude: number }, distance: number): Promise<Tournee> {
     try {
       console.log(`🏁 Fin tournée ${id} à:`, location, `distance: ${distance}m`);
       
-      const response = await api.patch(`/tournees/${id}`, {
-        statut: 'terminee',
-        dateFin: new Date().toISOString(),
-        distanceParcourue: distance,
+      const response = await api.post(`/tournees/${id}/end`, {
+        latitude: location.latitude,
+        longitude: location.longitude,
+        distance_parcourue: distance,
       });
       
       console.log("✅ Tournée terminée:", response.data);
@@ -356,69 +382,46 @@ export const tourneeService = {
     }
   },
 
-  /**
-   * Valide un site dans une tournée et crée une présence
-   */
-  async validateSite(tourneeId: number, siteId: number, data: {
-    signature: string;
-    photo?: string;
-    geolocalisation: { latitude: number; longitude: number; accuracy?: number };
-    timestamp?: string;
-  }): Promise<ValidationResult> {
+  async uploadSitePhoto(
+    tourneeId: number,
+    siteId: number,
+    photoUri: string,
+    data: ValidationPhotoData
+  ): Promise<ValidationPhotoResponse> {
     try {
-      console.log(`📝 Validation site ${siteId} pour tournée ${tourneeId}`);
+      console.log(`📸 Upload photo pour site ${siteId} dans tournée ${tourneeId}`);
       
-      // 1. Récupérer la tournée pour avoir l'ordreVisite actuel et le contrôleur
-      const tournee = await this.getTourneeById(tourneeId);
+      const formData = new FormData();
+      const filename = `validation_${tourneeId}_${siteId}_${Date.now()}.jpg`;
       
-      // 2. Créer une présence dans la base de données
-      const presenceData: PresenceData = {
-        site: `/sites/${siteId}`,
-        tournee: `/tournees/${tourneeId}`,
-        agent: tournee.controleur?.id ? `/users/${tournee.controleur.id}` : null,
-        controleur: `/users/${tournee.controleur.id}`,
-        dateValidation: data.timestamp || new Date().toISOString(),
-        geolocalisation: data.geolocalisation,
-        signatureControleur: data.signature,
-        photos: data.photo ? [data.photo] : [],
-        statut: 'validee',
-      };
-      
-      // Appel API pour créer la présence
-      const presenceResponse = await api.post('/presences', presenceData);
-      console.log('✅ Présence créée:', presenceResponse.data);
-      
-      // 3. Mettre à jour l'ordreVisite pour marquer le site comme visité
-      const ordreVisite = tournee.ordreVisite?.map(item => {
-        if (item.siteId === siteId) {
-          return {
-            ...item,
-            visite: true,
-            heureReelle: new Date().toLocaleTimeString('fr-FR', { 
-              hour: '2-digit', 
-              minute: '2-digit' 
-            })
-          };
+      // @ts-ignore - Problème connu avec FormData et React Native
+      formData.append('photo', {
+        uri: photoUri,
+        type: 'image/jpeg',
+        name: filename,
+      });
+
+      formData.append('metadata', JSON.stringify(data));
+
+      const response = await api.post(
+        `/tournees/${tourneeId}/sites/${siteId}/photo`,
+        formData,
+        {
+          headers: {
+            'Content-Type': 'multipart/form-data',
+          },
+          timeout: 30000,
         }
-        return item;
-      }) || [];
-      
-      // 4. Mettre à jour la tournée avec le nouvel ordreVisite
-      const updatedTournee = await this.updateOrdreVisite(tourneeId, ordreVisite);
-      
-      return {
-        presence: presenceResponse.data,
-        tournee: updatedTournee
-      };
+      );
+
+      console.log("✅ Photo uploadée et présence créée:", response.data);
+      return response.data;
     } catch (error) {
-      console.error(`❌ Erreur validation site:`, error);
+      console.error("❌ Erreur upload photo:", error);
       throw error;
     }
   },
 
-  /**
-   * Met à jour une tournée
-   */
   async updateTournee(id: number, data: Partial<CreateTourneeData>): Promise<Tournee> {
     try {
       console.log(`📦 Mise à jour tournée ${id}:`, data);
@@ -432,9 +435,6 @@ export const tourneeService = {
     }
   },
 
-  /**
-   * Supprime une tournée (pour contrôleur et superadmin)
-   */
   async deleteTournee(id: number): Promise<void> {
     try {
       console.log(`🗑️ Suppression tournée ${id}`);
@@ -447,9 +447,6 @@ export const tourneeService = {
     }
   },
 
-  /**
-   * Archive une tournée (pour admin)
-   */
   async archiveTournee(id: number): Promise<Tournee> {
     try {
       console.log(`📦 Archivage tournée ${id}`);
@@ -466,30 +463,14 @@ export const tourneeService = {
     }
   },
 
-  /**
-   * Vérifie si une tournée peut être supprimée par le contrôleur
-   */
   canControleurDelete(tournee: Tournee): boolean {
     return tournee.statut === 'planifiee';
   },
 
-  /**
-   * Vérifie si une tournée peut être supprimée par l'admin
-   */
-  canAdminDelete(tournee: Tournee): boolean {
-    return tournee.statut !== 'archivee';
-  },
-
-  /**
-   * Vérifie si une tournée peut être archivée
-   */
   canArchive(tournee: Tournee): boolean {
     return ['terminee', 'en_cours'].includes(tournee.statut);
   },
 
-  /**
-   * Calcule la progression d'une tournée
-   */
   calculateProgress(tournee: Tournee): { visited: number; total: number; percentage: number } {
     const ordreVisite = tournee.ordreVisite || [];
     const total = ordreVisite.length;
@@ -497,5 +478,9 @@ export const tourneeService = {
     const percentage = total > 0 ? (visited / total) * 100 : 0;
     
     return { visited, total, percentage };
+  },
+
+  getPresenceForSite(tournee: TourneeDetails, siteId: number): Presence | undefined {
+    return tournee.presences?.find(p => p.site?.id === siteId);
   }
 };

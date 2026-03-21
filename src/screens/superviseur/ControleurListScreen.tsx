@@ -62,10 +62,21 @@ export const ControleurListScreen = ({ navigation }: any) => {
 
   const loadControleurs = async () => {
     try {
-      const data = await superviseurService.getControleurs();
-      setControleurs(data);
+      const response = await superviseurService.getControleurs();
+      
+      // ✅ Vérifier que response.data existe et est un tableau
+      if (response && Array.isArray(response.data)) {
+        setControleurs(response.data);
+      } else if (Array.isArray(response)) {
+        // Si la réponse est directement un tableau
+        setControleurs(response);
+      } else {
+        console.error('Format de réponse inattendu:', response);
+        setControleurs([]);
+      }
     } catch (error) {
       console.error('Erreur chargement contrôleurs:', error);
+      setControleurs([]);
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -78,6 +89,12 @@ export const ControleurListScreen = ({ navigation }: any) => {
   };
 
   const filterControleurs = () => {
+    // ✅ Vérifier que controleurs est un tableau
+    if (!Array.isArray(controleurs)) {
+      setFilteredControleurs([]);
+      return;
+    }
+
     let filtered = [...controleurs];
 
     // Filtre par statut
@@ -90,9 +107,9 @@ export const ControleurListScreen = ({ navigation }: any) => {
     // Filtre par recherche
     if (searchQuery) {
       filtered = filtered.filter(c => 
-        c.nom.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        c.prenom.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        c.email.toLowerCase().includes(searchQuery.toLowerCase())
+        c.nom?.toLowerCase().includes(searchQuery.toLowerCase()) ||
+        c.prenom?.toLowerCase().includes(searchQuery.toLowerCase()) ||
+        c.email?.toLowerCase().includes(searchQuery.toLowerCase())
       );
     }
 
@@ -111,6 +128,10 @@ export const ControleurListScreen = ({ navigation }: any) => {
     return 'Disponible';
   };
 
+  const getInitials = (controleur: Controleur) => {
+    return `${controleur.prenom?.[0] || ''}${controleur.nom?.[0] || ''}`.toUpperCase();
+  };
+
   if (loading && !refreshing) {
     return (
       <View style={styles.loadingContainer}>
@@ -124,7 +145,9 @@ export const ControleurListScreen = ({ navigation }: any) => {
       {/* En-tête */}
       <View style={styles.header}>
         <Text style={styles.title}>Contrôleurs</Text>
-        <Text style={styles.subtitle}>{filteredControleurs.length} contrôleur(s)</Text>
+        <Text style={styles.subtitle}>
+          {Array.isArray(filteredControleurs) ? filteredControleurs.length : 0} contrôleur(s)
+        </Text>
       </View>
 
       {/* Barre de recherche */}
@@ -177,87 +200,95 @@ export const ControleurListScreen = ({ navigation }: any) => {
           <RefreshControl refreshing={refreshing} onRefresh={onRefresh} />
         }
       >
-        {filteredControleurs.map((controleur) => (
-          <TouchableOpacity
-            key={controleur.id}
-            onPress={() => navigation.navigate('ControleurDetails', { id: controleur.id })}
-          >
-            <Card style={styles.controleurCard}>
-              <Card.Content>
-                <View style={styles.cardHeader}>
-                  <View style={styles.controleurInfo}>
-                    <Avatar.Text
-                      size={50}
-                      label={`${controleur.prenom[0]}${controleur.nom[0]}`}
-                      style={{ backgroundColor: getStatutColor(controleur) }}
-                    />
-                    <View style={styles.controleurDetails}>
-                      <Text style={styles.controleurName}>
-                        {controleur.prenom} {controleur.nom}
-                      </Text>
-                      <Text style={styles.controleurEmail}>{controleur.email}</Text>
-                    </View>
-                  </View>
-                  <Chip
-                    style={[styles.statusChip, { backgroundColor: getStatutColor(controleur) }]}
-                    textStyle={{ color: 'white' }}
-                  >
-                    {getStatutLabel(controleur)}
-                  </Chip>
-                </View>
-
-                {/* Tournée en cours */}
-                {controleur.enTournee && controleur.tourneeEnCours && (
-                  <View style={styles.currentTournee}>
-                    <Text style={styles.tourneeName}>{controleur.tourneeEnCours.nom}</Text>
-                    <View style={styles.progressContainer}>
-                      <View style={styles.progressBar}>
-                        <View 
-                          style={[
-                            styles.progressFill, 
-                            { width: `${controleur.tourneeEnCours.progression}%` }
-                          ]} 
-                        />
+        {!Array.isArray(filteredControleurs) || filteredControleurs.length === 0 ? (
+          <View style={styles.emptyContainer}>
+            <MaterialCommunityIcons name="account-off" size={60} color="#ccc" />
+            <Text style={styles.emptyText}>Aucun contrôleur trouvé</Text>
+          </View>
+        ) : (
+          filteredControleurs.map((controleur) => (
+            <TouchableOpacity
+              key={controleur.id}
+              onPress={() => navigation.navigate('ControleurDetails', { id: controleur.id })}
+            >
+              <Card style={styles.controleurCard}>
+                <Card.Content>
+                  <View style={styles.cardHeader}>
+                    <View style={styles.controleurInfo}>
+                      <Avatar.Text
+                        size={50}
+                        label={getInitials(controleur)}
+                        style={{ backgroundColor: getStatutColor(controleur) }}
+                      />
+                      <View style={styles.controleurDetails}>
+                        <Text style={styles.controleurName}>
+                          {controleur.prenom} {controleur.nom}
+                        </Text>
+                        <Text style={styles.controleurEmail}>{controleur.email}</Text>
                       </View>
-                      <Text style={styles.progressText}>
-                        {controleur.tourneeEnCours.progression}%
-                      </Text>
+                    </View>
+                    <Chip
+                      style={[styles.statusChip, { backgroundColor: getStatutColor(controleur) }]}
+                      textStyle={{ color: 'white' }}
+                    >
+                      {getStatutLabel(controleur)}
+                    </Chip>
+                  </View>
+
+                  {/* Tournée en cours */}
+                  {controleur.enTournee && controleur.tourneeEnCours && (
+                    <View style={styles.currentTournee}>
+                      <Text style={styles.tourneeName}>{controleur.tourneeEnCours.nom}</Text>
+                      <View style={styles.progressContainer}>
+                        <View style={styles.progressBar}>
+                          <View 
+                            style={[
+                              styles.progressFill, 
+                              { width: `${controleur.tourneeEnCours.progression}%` }
+                            ]} 
+                          />
+                        </View>
+                        <Text style={styles.progressText}>
+                          {controleur.tourneeEnCours.progression}%
+                        </Text>
+                      </View>
+                    </View>
+                  )}
+
+                  {/* Statistiques */}
+                  <View style={styles.statsContainer}>
+                    <View style={styles.statItem}>
+                      <MaterialCommunityIcons name="map-marker-path" size={20} color="#666" />
+                      <Text style={styles.statValue}>{controleur.stats.tournees || 0}</Text>
+                      <Text style={styles.statLabel}>tournées</Text>
+                    </View>
+                    <View style={styles.statItem}>
+                      <MaterialCommunityIcons name="flag-checkered" size={20} color="#666" />
+                      <Text style={styles.statValue}>{controleur.stats.sitesVisites || 0}</Text>
+                      <Text style={styles.statLabel}>visites</Text>
+                    </View>
+                    <View style={styles.statItem}>
+                      <MaterialCommunityIcons name="percent" size={20} color="#666" />
+                      <Text style={styles.statValue}>{controleur.stats.tauxCompletion || 0}%</Text>
+                      <Text style={styles.statLabel}>réussite</Text>
                     </View>
                   </View>
-                )}
 
-                {/* Statistiques */}
-                <View style={styles.statsContainer}>
-                  <View style={styles.statItem}>
-                    <MaterialCommunityIcons name="map-marker-path" size={20} color="#666" />
-                    <Text style={styles.statValue}>{controleur.stats.tournees}</Text>
-                    <Text style={styles.statLabel}>tournées</Text>
-                  </View>
-                  <View style={styles.statItem}>
-                    <MaterialCommunityIcons name="flag-checkered" size={20} color="#666" />
-                    <Text style={styles.statValue}>{controleur.stats.sitesVisites}</Text>
-                    <Text style={styles.statLabel}>visites</Text>
-                  </View>
-                  <View style={styles.statItem}>
-                    <MaterialCommunityIcons name="percent" size={20} color="#666" />
-                    <Text style={styles.statValue}>{controleur.stats.tauxCompletion}%</Text>
-                    <Text style={styles.statLabel}>réussite</Text>
-                  </View>
-                </View>
-
-                {/* Dernière activité */}
-                {controleur.derniereActivite && (
-                  <View style={styles.lastActivity}>
-                    <MaterialCommunityIcons name="clock-outline" size={16} color="#999" />
-                    <Text style={styles.lastActivityText}>
-                      Dernière activité: {new Date(controleur.derniereActivite).toLocaleString()}
-                    </Text>
-                  </View>
-                )}
-              </Card.Content>
-            </Card>
-          </TouchableOpacity>
-        ))}
+                  {/* Dernière activité */}
+                  {controleur.derniereActivite && (
+                    <View style={styles.lastActivity}>
+                      <MaterialCommunityIcons name="clock-outline" size={16} color="#999" />
+                      <Text style={styles.lastActivityText}>
+                        Dernière activité: {new Date(controleur.derniereActivite).toLocaleString()}
+                      </Text>
+                    </View>
+                  )}
+                </Card.Content>
+              </Card>
+            </TouchableOpacity>
+          ))
+        )}
+        <View style={styles.bottomPadding} />
       </ScrollView>
 
       {/* FAB pour ajouter/modifier */}
@@ -308,16 +339,19 @@ const styles = StyleSheet.create({
   filtersContainer: {
     backgroundColor: 'white',
     paddingVertical: 12,
+    maxHeight: 60
   },
   filtersContent: {
     paddingHorizontal: 16,
     gap: 8,
+    alignItems: 'center',
   },
   filterChip: {
     marginRight: 4,
     backgroundColor: 'white',
     borderWidth: 1,
     borderColor: '#ddd',
+    height: 36,
   },
   filterChipSelected: {
     backgroundColor: '#2c3e50',
@@ -428,5 +462,18 @@ const styles = StyleSheet.create({
     right: 16,
     bottom: 16,
     backgroundColor: '#2c3e50',
+  },
+  emptyContainer: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 50,
+  },
+  emptyText: {
+    fontSize: 16,
+    color: '#999',
+    marginTop: 10,
+  },
+  bottomPadding: {
+    height: 80,
   },
 });
