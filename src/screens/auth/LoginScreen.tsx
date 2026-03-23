@@ -26,6 +26,10 @@ import { useDispatch } from 'react-redux';
 import { AppDispatch } from '../../store';
 import { login } from '../../store/slices/authSlice';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { useOfflineSync } from '../../hooks/useOfflineSync';
+import { offlineAuth } from '../../services/OfflineAuthService';
+import { syncService } from '../../services/AdvancedSyncService';
+import * as Crypto from 'expo-crypto';
 
 interface LoginFormData {
   email: string;
@@ -36,6 +40,7 @@ const schema = yup.object({
   email: yup.string().email('Email invalide').required('Email requis'),
   password: yup.string().min(6, 'Mot de passe trop court').required('Mot de passe requis'),
 });
+
 interface Props {
   navigation: any;
 }
@@ -44,16 +49,25 @@ export const LoginScreen = ({ navigation }: Props) => {
   const [loading, setLoading] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const [serverUrl, setServerUrl] = useState<string | null>(null);
+  const [offlineMode, setOfflineMode] = useState(false);
+  const [savedCredentials, setSavedCredentials] = useState(false);
   const { isBiometricAvailable, authenticate } = useBiometry();
+  const { isConnected, sync } = useOfflineSync();
   const dispatch = useDispatch<AppDispatch>();
 
   useEffect(() => {
     loadServerUrl();
+    checkSavedCredentials();
   }, []);
 
   const loadServerUrl = async () => {
     const url = await AsyncStorage.getItem('serverUrl');
     setServerUrl(url);
+  };
+
+  const checkSavedCredentials = async () => {
+    const credentials = await offlineAuth.getCachedCredentials();
+    setSavedCredentials(credentials.length > 0);
   };
 
   const handleReconfigure = () => {
@@ -77,23 +91,98 @@ export const LoginScreen = ({ navigation }: Props) => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
     
     try {
-      await dispatch(login({
-        email: data.email,
-        password: data.password
-      })).unwrap();
+      if (isConnected) {
+        // ✅ Mode en ligne: authentification normale
+        setOfflineMode(false);
+        await dispatch(login({
+          email: data.email,
+          password: data.password
+        })).unwrap();
+        
+        // Sauvegarder les identifiants en cache pour le hors ligne
+        const passwordHash = await Crypto.digestStringAsync(
+          Crypto.CryptoDigestAlgorithm.SHA256,
+          data.password
+        );
+        
+        // Récupérer le token depuis le store
+        const token = await AsyncStorage.getItem('@auth_token');
+        const refreshToken = await AsyncStorage.getItem('@refresh_token');
+        const userStr = await AsyncStorage.getItem('@user');
+        const user = userStr ? JSON.parse(userStr) : null;
+        
+        if (token && user) {
+          await offlineAuth.cacheCredentials({
+            email: data.email,
+            passwordHash,
+            userId: user.id,
+            roles: user.roles || [],
+            token,
+            refreshToken: refreshToken || '',
+            expiresAt: new Date(Date.now() + 3600000).toISOString(),
+            lastLogin: new Date().toISOString(),
+          });
+        }
+        
+        // Synchroniser les données après connexion
+        try {
+          await sync();
+        } catch (syncError) {
+          console.warn('Erreur synchronisation initiale:', syncError);
+        }
+        
+        Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+        
+      } else {
+        // ✅ Mode hors ligne: tentative de connexion hors ligne
+        setOfflineMode(true);
+        const session = await offlineAuth.offlineLogin(data.email, data.password);
+        
+        if (session) {
+          // Stocker la session dans le store Redux
+          dispatch({
+            type: 'auth/setOfflineSession',
+            payload: session,
+          });
+          
+          Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+          
+          Alert.alert(
+            'Mode hors ligne',
+            'Vous êtes connecté en mode hors ligne. Les données seront synchronisées automatiquement lorsque la connexion sera rétablie.',
+            [{ text: 'OK' }]
+          );
+        } else {
+          throw new Error('Identifiants non trouvés localement. Connectez-vous d\'abord en ligne.');
+        }
+      }
       
-      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      navigation.replace('Main');
       
     } catch (error: any) {
       console.error('Erreur login:', error);
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
       
-      Alert.alert(
-        'Erreur de connexion',
-        error.message || 'Email ou mot de passe incorrect'
-      );
+      const errorMessage = error.message || 'Email ou mot de passe incorrect';
+      
+      if (!isConnected && errorMessage.includes('localement')) {
+        Alert.alert(
+          'Connexion hors ligne impossible',
+          'Aucun compte trouvé localement. Connectez-vous d\'abord en ligne pour activer le mode hors ligne.',
+          [
+            { text: 'Annuler', style: 'cancel' },
+            { text: 'Configurer le serveur', onPress: handleReconfigure },
+          ]
+        );
+      } else {
+        Alert.alert(
+          offlineMode ? 'Connexion hors ligne' : 'Erreur de connexion',
+          errorMessage
+        );
+      }
     } finally {
       setLoading(false);
+      setOfflineMode(false);
     }
   };
 
@@ -101,7 +190,31 @@ export const LoginScreen = ({ navigation }: Props) => {
     const result = await authenticate('Connectez-vous avec votre empreinte');
     if (result.success) {
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-      navigation.replace('Main');
+      
+      // Récupérer le dernier utilisateur connecté
+      const lastUser = await AsyncStorage.getItem('@last_user');
+      if (lastUser) {
+        const user = JSON.parse(lastUser);
+        if (isConnected) {
+          // En ligne: authentification normale avec le token stocké
+          const token = await AsyncStorage.getItem('@auth_token');
+          if (token) {
+            navigation.replace('Main');
+          } else {
+            Alert.alert('Session expirée', 'Veuillez vous reconnecter manuellement');
+          }
+        } else {
+          // Hors ligne: utiliser la session stockée
+          const session = await offlineAuth.getCurrentSession();
+          if (session) {
+            navigation.replace('Main');
+          } else {
+            Alert.alert('Mode hors ligne', 'Aucune session trouvée. Connectez-vous d\'abord en ligne.');
+          }
+        }
+      } else {
+        Alert.alert('Information', 'Aucune session précédente trouvée');
+      }
     }
   };
 
@@ -122,6 +235,18 @@ export const LoginScreen = ({ navigation }: Props) => {
             <MaterialCommunityIcons name="shield-account" size={100} color="white" />
             <Text style={styles.appName}>Présence Pro</Text>
             
+            {/* Indicateur de connexion */}
+            <View style={styles.connectionStatus}>
+              <MaterialCommunityIcons 
+                name={isConnected ? "wifi" : "wifi-off"} 
+                size={14} 
+                color={isConnected ? "#27ae60" : "#e74c3c"} 
+              />
+              <Text style={styles.connectionText}>
+                {isConnected ? "Connecté" : "Mode hors ligne"}
+              </Text>
+            </View>
+            
             {serverUrl && (
               <View style={styles.serverInfo}>
                 <Text style={styles.serverUrl}>{serverUrl}</Text>
@@ -139,6 +264,16 @@ export const LoginScreen = ({ navigation }: Props) => {
           </View>
 
           <View style={styles.formContainer}>
+            {/* Indicateur mode hors ligne */}
+            {!isConnected && (
+              <View style={styles.offlineWarning}>
+                <MaterialCommunityIcons name="alert-circle" size={20} color="#f39c12" />
+                <Text style={styles.offlineWarningText}>
+                  Mode hors ligne - Connexion avec identifiants en cache
+                </Text>
+              </View>
+            )}
+            
             <Controller
               control={control}
               name="email"
@@ -157,7 +292,9 @@ export const LoginScreen = ({ navigation }: Props) => {
               )}
             />
             {errors.email && (
-              <Text style={styles.errorText}>{errors.email.message}</Text>
+              <HelperText type="error" visible={!!errors.email}>
+                {errors.email.message}
+              </HelperText>
             )}
 
             <Controller
@@ -183,7 +320,9 @@ export const LoginScreen = ({ navigation }: Props) => {
               )}
             />
             {errors.password && (
-              <Text style={styles.errorText}>{errors.password.message}</Text>
+              <HelperText type="error" visible={!!errors.password}>
+                {errors.password.message}
+              </HelperText>
             )}
 
             <Button
@@ -192,8 +331,9 @@ export const LoginScreen = ({ navigation }: Props) => {
               style={styles.button}
               loading={loading}
               disabled={loading}
+              textColor="#ffffff"
             >
-              Se connecter
+              {!isConnected && savedCredentials ? 'Se connecter (hors ligne)' : 'Se connecter'}
             </Button>
 
             {isBiometricAvailable && (
@@ -202,6 +342,7 @@ export const LoginScreen = ({ navigation }: Props) => {
                 onPress={handleBiometricLogin}
                 style={styles.biometricButton}
                 icon="fingerprint"
+                textColor="#2c3e50"
               >
                 Connexion biométrique
               </Button>
@@ -211,9 +352,19 @@ export const LoginScreen = ({ navigation }: Props) => {
               mode="text"
               onPress={() => navigation.navigate('ForgotPassword')}
               style={styles.forgotButton}
+              textColor="#2c3e50"
             >
               Mot de passe oublié ?
             </Button>
+            
+            {!isConnected && !savedCredentials && (
+              <View style={styles.firstLoginHint}>
+                <MaterialCommunityIcons name="information" size={16} color="#e74c3c" />
+                <Text style={styles.firstLoginHintText}>
+                  Première connexion ? Connectez-vous d'abord en ligne pour activer le mode hors ligne.
+                </Text>
+              </View>
+            )}
           </View>
         </ScrollView>
       </LinearGradient>
@@ -243,6 +394,20 @@ const styles = StyleSheet.create({
     color: 'white',
     marginTop: 10,
     textAlign: 'center',
+  },
+  connectionStatus: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginTop: 8,
+    backgroundColor: 'rgba(0,0,0,0.3)',
+    paddingHorizontal: 12,
+    paddingVertical: 4,
+    borderRadius: 20,
+  },
+  connectionText: {
+    color: 'white',
+    fontSize: 12,
+    marginLeft: 6,
   },
   serverInfo: {
     flexDirection: 'row',
@@ -284,10 +449,32 @@ const styles = StyleSheet.create({
   forgotButton: {
     marginTop: 8,
   },
-  errorText: {
-    color: '#e74c3c',
+  offlineWarning: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#fff3e0',
+    padding: 10,
+    borderRadius: 8,
+    marginBottom: 16,
+  },
+  offlineWarningText: {
     fontSize: 12,
-    marginBottom: 8,
+    color: '#f39c12',
     marginLeft: 8,
+    flex: 1,
+  },
+  firstLoginHint: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginTop: 16,
+    padding: 10,
+    backgroundColor: '#ffebee',
+    borderRadius: 8,
+  },
+  firstLoginHintText: {
+    fontSize: 11,
+    color: '#e74c3c',
+    marginLeft: 8,
+    flex: 1,
   },
 });

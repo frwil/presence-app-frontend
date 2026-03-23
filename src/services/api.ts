@@ -1,148 +1,71 @@
 // mobile/src/services/api.ts
 import axios from 'axios';
-import * as SecureStore from 'expo-secure-store';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-
-let BASE_URL = '';
-
-// ✅ Variable pour stocker le store (sera injecté)
-let store: any = null;
-
-// ✅ Fonction pour injecter le store après sa création
-export const injectStore = (_store: any) => {
-  store = _store;
-  console.log('✅ Store injecté dans api.ts');
-};
-
-export const testApiConnection = async (url: string): Promise<boolean> => {
-  try {
-    const response = await fetch(`${url}/api/login`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email: 'test', password: 'test' }),
-    });
-    return true;
-  } catch (error) {
-    console.error('❌ Test connexion échoué:', error);
-    return false;
-  }
-};
-
-export const setBaseUrl = (url: string) => {
-  BASE_URL = url;
-  console.log('✅ URL de base configurée:', BASE_URL);
-};
+import { offlineAuth } from './OfflineAuthService';
+import NetInfo from '@react-native-community/netinfo';
 
 const api = axios.create({
-  headers: {
-    'Content-Type': 'application/ld+json',
-    'Accept': 'application/ld+json',
-  },
-  timeout: 60000,
+  baseURL: 'http://your-server.com/api',
+  timeout: 30000,
 });
 
-api.interceptors.request.use(
-  async (config) => {
-    const storedUrl = await AsyncStorage.getItem('serverUrl');
-    if (storedUrl) {
-      BASE_URL = storedUrl;
-    }
-    
-    config.baseURL = BASE_URL;
-    
-    // ✅ Récupérer le token depuis le store injecté (s'il existe)
-    let token = null;
-    
-    if (store) {
-      try {
-        const state = store.getState();
-        token = state.auth?.token;
-        console.log(`🔑 Token récupéré depuis le store`);
-      } catch (error) {
-        console.error('❌ Erreur accès store:', error);
-      }
-    }
-    
-    // ✅ Fallback sur SecureStore si pas de token dans le store
-    if (!token) {
-      token = await SecureStore.getItemAsync('authToken');
-      if (token) {
-        console.log(`🔑 Token récupéré depuis SecureStore`);
-      }
-    }
-    
-    if (token) {
-      config.headers.Authorization = `Bearer ${token}`;
-      console.log(`🔑 Token ajouté pour ${config.url}`);
-    } else {
-      console.warn(`⚠️ Pas de token pour ${config.url}`);
-    }
-    
-    console.log(`📤 ${config.method?.toUpperCase()} ${config.baseURL}${config.url}`);
-    return config;
-  },
-  (error) => Promise.reject(error)
-);
+let isRefreshing = false;
+let failedQueue: any[] = [];
 
-api.interceptors.response.use(
-  (response) => {
-    console.log(`📥 ${response.status} ${response.config.url}`);
-    return response;
-  },
-  async (error) => {
-    if (error.response) {
-      console.error(`❌ Erreur ${error.response.status}:`, error.response.data);
-      
-      if (error.response.status === 401) {
-        // Token expiré - tentative de refresh
-        try {
-          // ✅ Récupérer le refresh token
-          let refreshToken = null;
-          
-          if (store) {
-            try {
-              const state = store.getState();
-              refreshToken = state.auth?.refreshToken;
-            } catch (error) {
-              console.error('❌ Erreur accès store:', error);
-            }
-          }
-          
-          if (!refreshToken) {
-            refreshToken = await SecureStore.getItemAsync('refreshToken');
-          }
-          
-          if (refreshToken) {
-            console.log('🔄 Tentative de rafraîchissement du token...');
-            const response = await axios.post(`${BASE_URL}/token/refresh`, {
-              refresh_token: refreshToken
-            });
-            
-            if (response.data.token) {
-              // Mettre à jour le token
-              await SecureStore.setItemAsync('authToken', response.data.token);
-              console.log('✅ Token rafraîchi avec succès');
-              
-              // Réessayer la requête originale
-              error.config.headers.Authorization = `Bearer ${response.data.token}`;
-              return api(error.config);
-            }
-          }
-        } catch (refreshError) {
-          console.error('❌ Erreur rafraîchissement token:', refreshError);
-        }
-        
-        // Si tout échoue, déconnexion
-        console.log('🚪 Déconnexion automatique');
-        await SecureStore.deleteItemAsync('authToken');
-        await SecureStore.deleteItemAsync('refreshToken');
-        await AsyncStorage.removeItem('user');
-      }
-    } else if (error.request) {
-      console.error('❌ Pas de réponse du serveur:', error.request);
+const processQueue = (error: any, token: string | null = null) => {
+  failedQueue.forEach(prom => {
+    if (error) {
+      prom.reject(error);
     } else {
-      console.error('❌ Erreur:', error.message);
+      prom.resolve(token);
     }
+  });
+  failedQueue = [];
+};
+
+// Intercepteur pour ajouter le token
+api.interceptors.request.use(async (config) => {
+  const token = await AsyncStorage.getItem('@auth_token');
+  if (token) {
+    config.headers.Authorization = `Bearer ${token}`;
+  }
+  return config;
+});
+
+// Intercepteur pour gérer les erreurs
+api.interceptors.response.use(
+  (response) => response,
+  async (error) => {
+    const originalRequest = error.config;
+    
+    if (error.response?.status === 401 && !originalRequest._retry) {
+      originalRequest._retry = true;
+      
+      try {
+        const refreshToken = await AsyncStorage.getItem('@refresh_token');
+        if (refreshToken) {
+          const response = await axios.post('/api/token/refresh', { refresh_token: refreshToken });
+          const { token } = response.data;
+          await AsyncStorage.setItem('@auth_token', token);
+          originalRequest.headers.Authorization = `Bearer ${token}`;
+          return api(originalRequest);
+        }
+      } catch (refreshError) {
+        // Échec du refresh, déconnexion
+        await AsyncStorage.multiRemove(['@auth_token', '@refresh_token']);
+        return Promise.reject(refreshError);
+      }
+    }
+    
+    // Si hors ligne, ne pas propager l'erreur
+    const netInfo = await NetInfo.fetch();
+    if (!netInfo.isConnected) {
+      console.log('📡 Hors ligne, requête mise en attente');
+      return new Promise((resolve, reject) => {
+        failedQueue.push({ resolve, reject });
+      });
+    }
+    
     return Promise.reject(error);
   }
 );
